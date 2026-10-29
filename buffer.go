@@ -762,6 +762,14 @@ func (b *RenderBuffer) SetCell(x, y int, c *Cell) {
 	}
 
 	l := b.Lines[y]
+	// A line touched end to end stays so whatever the cell changes, so it
+	// needs no comparing: after a Clear, which touches every line, that is
+	// every cell of the frame drawn over it.
+	if b.touchedWhole(y) {
+		l.set(x, c)
+		return
+	}
+
 	// Writing over a placeholder blanks the wide cell it belongs to, even when
 	// the cells are equal.
 	p := l.At(x)
@@ -769,6 +777,15 @@ func (b *RenderBuffer) SetCell(x, y int, c *Cell) {
 	if lo, hi := l.set(x, c); lo < hi && !same {
 		b.TouchLine(lo, y, hi-lo)
 	}
+}
+
+// touchedWhole returns whether line y's touched span holds the whole line.
+func (b *RenderBuffer) touchedWhole(y int) bool {
+	if y >= len(b.Touched) || b.Touched[y] == nil {
+		return false
+	}
+	t := b.Touched[y]
+	return t.FirstCell <= 0 && t.LastCell >= len(b.Lines[y])
 }
 
 // InsertLine inserts n lines at the given line position, with the given
