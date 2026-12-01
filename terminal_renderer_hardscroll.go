@@ -69,7 +69,21 @@ func (s *TerminalRenderer) scrollOptimize(newbuf *RenderBuffer) {
 
 // scrolln scrolls the screen up by n lines.
 func (s *TerminalRenderer) scrolln(newbuf *RenderBuffer, n, top, bot, maxY int) (v bool) { //nolint:unparam
-	blank := s.clearBlank()
+	// Scrolling opens full-width rows in the erase background. Paint in
+	// place when those rows contain painted panels. Use the default pen
+	// for the scroll, including on terminals that ignore the pen for BCE.
+	blank := &EmptyCell
+	first, last := top, top-n
+	if n > 0 {
+		first, last = bot+1-n, bot+1
+	}
+	for y := first; y < last; y++ {
+		for _, cell := range newbuf.Line(y) {
+			if cell.Width > 0 && (cell.Style.Attrs&AttrReverse != 0 || cell.Style.Bg != nil) {
+				return false
+			}
+		}
+	}
 	if n > 0 { //nolint:nestif
 		// Scroll up (forward)
 		v = s.scrollUp(newbuf, n, top, bot, 0, maxY, blank)
