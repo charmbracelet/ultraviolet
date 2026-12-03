@@ -944,7 +944,7 @@ func (s *TerminalRenderer) paintLine(newbuf *RenderBuffer, y int, force bool) {
 	// the model and that this render did not disturb (see
 	// [TerminalRenderer.damage]) is already on screen as is. Without this,
 	// every touched row holding a wide cell is rewritten on every frame.
-	if drift && !force && !(y < len(s.damaged) && s.damaged[y]) && lineUnchanged(s.curbuf.Line(y), newbuf.Line(y)) {
+	if drift && !force && (y >= len(s.damaged) || !s.damaged[y]) && lineUnchanged(s.curbuf.Line(y), newbuf.Line(y)) {
 		return
 	}
 	switch {
