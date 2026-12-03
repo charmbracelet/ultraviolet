@@ -2324,3 +2324,101 @@ func TestRendererClearsRowsAFrameGotBack(t *testing.T) {
 		t.Errorf("row 0 was never erased, wrote %q", out)
 	}
 }
+
+// The terminal may display an incomplete frame when synchronized output is
+// unavailable. Overwrite the text before clearing its tail. If the last glyph
+// reaches the right margin, the cursor stays on it and EL would erase it.
+func TestRendererWideRowTailErase(t *testing.T) {
+	for _, tc := range []struct {
+		name, replacement, prefix, marginGlyph string
+	}{
+		{"shorter row", "界面", "界面", ""},
+		{"ends at margin", "界面文字", "界面文", "字"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const width = 8
+			var out bytes.Buffer
+			r := NewTerminalRenderer(&out, []string{"TERM=xterm-256color"})
+			r.SetFullscreen(true)
+			r.Resize(width, 2)
+			screen := NewScreenBuffer(width, 2)
+			for _, line := range []string{"12345678", tc.replacement} {
+				out.Reset()
+				screen.Clear()
+				NewStyledString(line).Draw(screen, screen.Bounds())
+				r.Render(screen.RenderBuffer)
+				if err := r.Flush(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before, after, erased := strings.Cut(out.String(), ansi.EraseLineRight)
+			if !strings.Contains(before, tc.prefix) {
+				t.Fatalf("row cleared before its text was painted: %q", out.String())
+			}
+			if tc.marginGlyph == "" && !erased {
+				t.Fatalf("old tail was left on screen: %q", out.String())
+			}
+			if tc.marginGlyph != "" {
+				visible := before
+				if erased {
+					visible = after
+				}
+				if !strings.Contains(visible, tc.marginGlyph) {
+					t.Fatalf("rightmost glyph was not retained: %q", out.String())
+				}
+			}
+		})
+	}
+}
+
+// Hardware scrolling creates default-background rows. It can still be used
+// when the newly exposed rows only contain text on the default background.
+func TestRendererScrollExposedBackground(t *testing.T) {
+	for _, direction := range []struct {
+		name                    string
+		oldOffset, newOffset, y int
+		sequence                string
+	}{
+		{"up", 0, 2, 7, ansi.ScrollUp(2)},
+		{"down", 2, 0, 0, ansi.ScrollDown(2)},
+	} {
+		for _, tc := range []struct {
+			name   string
+			style  Style
+			scroll bool
+		}{
+			{"default", Style{}, true},
+			{"colored", Style{Bg: ansi.Blue}, false},
+			{"reverse", Style{Attrs: AttrReverse}, false},
+		} {
+			t.Run(direction.name+"/"+tc.name, func(t *testing.T) {
+				const width, height = 8, 8
+				var out bytes.Buffer
+				r := NewTerminalRenderer(&out, []string{"TERM=xterm-256color"})
+				r.SetFullscreen(true)
+				r.SetScrollOptim(true)
+				r.SetColorProfile(colorprofile.TrueColor)
+				r.Resize(width, height)
+				screen := NewScreenBuffer(width, height)
+				for _, offset := range []int{direction.oldOffset, direction.newOffset} {
+					out.Reset()
+					for y := range height {
+						NewStyledString(fmt.Sprintf("row%d", offset+y)).Draw(screen, Rect(0, y, width, 1))
+					}
+					if offset == direction.newOffset {
+						cell := EmptyCell
+						cell.Style = tc.style
+						screen.SetCell(width-1, direction.y, &cell)
+					}
+					r.Render(screen.RenderBuffer)
+					if err := r.Flush(); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if got := strings.Contains(out.String(), direction.sequence); got != tc.scroll {
+					t.Fatalf("hardware scroll = %v, want %v: %q", got, tc.scroll, out.String())
+				}
+			})
+		}
+	}
+}

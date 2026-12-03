@@ -951,42 +951,55 @@ func (s *TerminalRenderer) paintLine(newbuf *RenderBuffer, y int, force bool) {
 	}
 }
 
-// repaintLine erases row y from column 0 and writes newbuf's cells, so the
-// result does not depend on what the model believes is on screen.
+// repaintLine overwrites row y from a known column and clears its remaining
+// tail at the terminal's actual cursor, which can differ from the model's.
 func (s *TerminalRenderer) repaintLine(newbuf *RenderBuffer, y int) {
 	oldLine := s.curbuf.Line(y)
 	newLine := newbuf.Line(y)
 
 	s.move(newbuf, 0, y)
-	blank := s.clearBlank()
-	s.updatePen(blank)
-	_, _ = s.buf.WriteString(ansi.EraseLineRight)
-	s.cur.X = 0
 
 	// A cell whose width runs past the right margin cannot be shown, so stop
 	// there. The buffer can hold one after a resize narrowed the line around
 	// it, and painting it would put a clipped half-glyph on the screen.
 	width := newbuf.Width()
 	clipped := width
+	blank := *s.clearBlank() // Printing changes the pen.
+	last, rowBytes, bytesThroughLast := -1, 0, 0
 	for x := 0; x < width; x++ {
-		if c := newLine.At(x); c != nil && !c.isWidePlaceholder() && x+c.Width > width {
+		c := newLine.At(x)
+		if c == nil || c.isWidePlaceholder() {
+			continue
+		}
+		if x+c.Width > width {
 			clipped = x
 			break
 		}
-	}
-
-	// Write the content cells. The line was just erased, so trailing blanks
-	// need no write, and writing them would risk wrapping past the right
-	// margin if the terminal painted a wide cell wider than the model
-	// measured.
-	last := -1
-	for x := 0; x < clipped; x++ {
-		if c := newLine.At(x); c != nil && !c.isWidePlaceholder() && !cellEqual(c, blank) {
-			last = x
+		rowBytes += len(c.Content)
+		if !cellEqual(c, &blank) {
+			last, bytesThroughLast = x, rowBytes
 		}
 	}
-	for x := 0; x <= last; x++ {
+
+	// The terminal clamps its cursor at the right margin. Erasing after
+	// a glyph there would erase the glyph itself. A printable UTF-8
+	// cluster occupies at most its byte length in columns, even if the
+	// terminal splits it. Only defer the last glyph if it can reach the
+	// margin. Use a trailing painted space's background for the erase.
+	end := last + 1
+	if last >= 0 && last == width-1 && canClearWith(newLine.At(last)) {
+		blank = *newLine.At(last)
+	}
+	if last >= 0 && bytesThroughLast >= width {
+		end = last
+	}
+	for x := 0; x < end; x++ {
 		s.putCell(newbuf, newLine.At(x))
+	}
+	s.updatePen(&blank)
+	_, _ = s.buf.WriteString(ansi.EraseLineRight)
+	if end == last {
+		s.putCell(newbuf, newLine.At(last))
 	}
 
 	// Adopt the new line as the model of what is on screen. The clipped tail
