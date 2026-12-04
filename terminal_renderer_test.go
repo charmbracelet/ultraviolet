@@ -2410,3 +2410,68 @@ func TestRendererClearsRowsAFrameGotBack(t *testing.T) {
 		t.Errorf("row 0 was never erased, wrote %q", out)
 	}
 }
+
+// A render records the cells it changed on screen, so an application that draws
+// over the text itself, an image say, knows what it has to draw again. Cells it
+// only moved the cursor past are not among them.
+func TestRendererPainted(t *testing.T) {
+	var buf bytes.Buffer
+	r := NewTerminalRenderer(&buf, []string{"TERM=xterm-256color"})
+	r.SetFullscreen(true)
+	r.Resize(10, 3)
+
+	scr := NewScreenBuffer(10, 3)
+	frame := func(content string) string {
+		t.Helper()
+		scr.Clear()
+		NewStyledString(content).Draw(scr, scr.Bounds())
+		buf.Reset()
+		r.Render(scr.RenderBuffer)
+		if err := r.Flush(); err != nil {
+			t.Fatalf("failed to flush renderer: %v", err)
+		}
+		return buf.String()
+	}
+	painted := func(out string, area Rectangle, want bool) {
+		t.Helper()
+		if got := r.Painted(area); got != want {
+			t.Errorf("Painted(%v) = %v, want %v, wrote %q", area, got, want, out)
+		}
+	}
+
+	out := frame("abcdefgh\nijklmnop\nqrstuvwx")
+	painted(out, Rect(7, 2, 1, 1), true)
+
+	// Both ends of row 0 change. The cursor moves past its middle rather than
+	// writing it again.
+	out = frame("Xbcdefgx\nijklmnop\nqrstuvwx")
+	if strings.Contains(out, "bcdef") {
+		t.Errorf("the unchanged middle of row 0 was written again: %q", out)
+	}
+	painted(out, Rect(0, 0, 1, 1), true)
+	painted(out, Rect(7, 0, 1, 1), true)
+	painted(out, Rect(1, 0, 6, 1), false)
+	painted(out, Rect(0, 1, 10, 2), false)
+
+	out = frame("Xbcdefgx\nijklmnop\nqrstuvwx")
+	painted(out, Rect(0, 0, 10, 3), false)
+
+	// Writing cells to move the cursor over them paints them.
+	out = frame("Xbcdefgy\nijKlmnop\nqrstuvwx")
+	if !strings.Contains(out, "\r\nijK") {
+		t.Fatalf("expected the cursor to move by writing \"ij\", got %q", out)
+	}
+	painted(out, Rect(0, 1, 2, 1), true)
+
+	// Deleting a cell moves the rest of the row, the blanks at its end too.
+	out = frame("bcdefgy\nijKlmnop\nqrstuvwx")
+	if !strings.Contains(out, ansi.DeleteCharacter(1)) {
+		t.Fatalf("expected a cell to be deleted, got %q", out)
+	}
+	painted(out, Rect(9, 0, 1, 1), true)
+
+	// An erase paints every cell, blank or not.
+	r.Erase()
+	out = frame("bcdefgy\nijKlmnop\nqrstuvwx")
+	painted(out, Rect(9, 0, 1, 3), true)
+}
