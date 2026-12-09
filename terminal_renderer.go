@@ -152,6 +152,8 @@ type TerminalRenderer struct {
 	termResized      bool         // whether the terminal changed size since the last render
 	damaged          []bool       // rows this render disturbed itself, see [TerminalRenderer.damage]
 	painted          [][]span     // the cells of each row this render changed, see [TerminalRenderer.Painted]
+	paintedBelow     int          // first fully erased row, when paintedToBottom is set
+	paintedToBottom  bool         // an erase reached past the frame to the bottom of the terminal
 	logger           Logger       // The logger used for debugging.
 
 	// profile is the color profile to use when downsampling colors. This is
@@ -1512,6 +1514,7 @@ type span struct{ start, end int }
 // keep their slices when the size holds, so a steady stream of frames
 // allocates nothing.
 func (s *TerminalRenderer) beginPaint(height int) {
+	s.paintedToBottom = false
 	if len(s.painted) != height {
 		s.painted = make([][]span, height)
 		return
@@ -1525,8 +1528,12 @@ func (s *TerminalRenderer) beginPaint(height int) {
 // screen: wrote them, erased them, or moved them.
 func (s *TerminalRenderer) paint(y, x0, x1 int) {
 	x0 = max(x0, 0)
-	if y < 0 || y >= len(s.painted) || x0 >= x1 {
+	if y < 0 || x0 >= x1 {
 		return
+	}
+	// A shrinking inline frame may erase a row below its new bounds.
+	if y >= len(s.painted) {
+		s.painted = append(s.painted, make([][]span, y+1-len(s.painted))...)
 	}
 	// Cells are mostly written left to right, so a write usually extends the
 	// last span of its row.
@@ -1540,6 +1547,12 @@ func (s *TerminalRenderer) paint(y, x0, x1 int) {
 
 // paintRows records that this render changed every cell of the rows [y0, y1).
 func (s *TerminalRenderer) paintRows(y0, y1 int) {
+	if y1 == math.MaxInt {
+		if !s.paintedToBottom || y0 < s.paintedBelow {
+			s.paintedBelow = max(y0, 0)
+		}
+		s.paintedToBottom = true
+	}
 	for y := max(y0, 0); y < min(y1, len(s.painted)); y++ {
 		s.painted[y] = append(s.painted[y][:0], span{0, math.MaxInt})
 	}
@@ -1550,6 +1563,12 @@ func (s *TerminalRenderer) paintRows(y0, y1 int) {
 // or scrolling. Whatever else was drawn over a cell the render left alone, such
 // as an image, is still there.
 func (s *TerminalRenderer) Painted(area Rectangle) bool {
+	if area.Empty() {
+		return false
+	}
+	if s.paintedToBottom && area.Max.Y > s.paintedBelow && area.Max.X > 0 {
+		return true
+	}
 	for y := max(area.Min.Y, 0); y < min(area.Max.Y, len(s.painted)); y++ {
 		for _, sp := range s.painted[y] {
 			if sp.start < area.Max.X && sp.end > area.Min.X {

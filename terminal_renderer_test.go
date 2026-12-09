@@ -2389,3 +2389,38 @@ func TestRendererPainted(t *testing.T) {
 	out = frame("bcdefgy\nijKlmnop\nqrstuvwx")
 	painted(out, Rect(9, 0, 1, 3), true)
 }
+
+func TestRendererPaintedBelowInlineFrame(t *testing.T) {
+	var out bytes.Buffer
+	r := NewTerminalRenderer(&out, []string{"TERM=xterm-256color"})
+	r.Resize(10, 10)
+	scr := NewScreenBuffer(10, 3)
+	NewStyledString("one\ntwo\nthree").Draw(scr, scr.Bounds())
+	r.Render(scr.RenderBuffer)
+	if err := r.Flush(); err != nil {
+		t.Fatal(err)
+	}
+
+	scr.Resize(10, 1)
+	out.Reset()
+	r.Render(scr.RenderBuffer)
+	if err := r.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), ansi.EraseScreenBelow) {
+		t.Fatalf("expected an erase below the shorter frame, got %q", out.String())
+	}
+	for _, area := range []Rectangle{Rect(0, 1, 10, 1), Rect(0, 2, 10, 1), Rect(0, 9, 10, 1)} {
+		if !r.Painted(area) {
+			t.Errorf("erased area %v was not reported as painted", area)
+		}
+	}
+	if r.Painted(Rect(5, 2, 0, 1)) {
+		t.Error("empty area was reported as painted")
+	}
+
+	r.Render(scr.RenderBuffer)
+	if r.Painted(Rect(0, 1, 10, 9)) {
+		t.Error("an unchanged render retained the previous erase")
+	}
+}
