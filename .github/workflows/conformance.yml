@@ -52,6 +52,7 @@ jobs:
           - FuzzRendererIdempotent
           - FuzzRedrawResyncs
           - FuzzScreenShowsContent
+          - FuzzPaintedCoversChanges
     steps:
       - uses: actions/checkout@v7
 
