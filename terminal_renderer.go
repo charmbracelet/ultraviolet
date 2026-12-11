@@ -1637,9 +1637,14 @@ func (s *TerminalRenderer) Render(newbuf *RenderBuffer) {
 		s.curbuf.Resize(newWidth, newHeight)
 	}
 
+	// updateHashmap keeps the stored hash of every line it does not see
+	// touched, so a frame that changes lines without hashing them leaves
+	// those hashes wrong. Drop them, and the next frame that optimizes
+	// rehashes every line.
 	if s.clear { //nolint:nestif
 		s.clearUpdate(newbuf)
 		s.clear = false
+		s.oldhash, s.newhash = nil, nil
 	} else if touchedLines > 0 || size.repaintAll {
 		// On Windows, there's a bug with Windows Terminal where [ansi.DECSTBM]
 		// misbehaves and moves the cursor outside of the scrolling region. For
@@ -1650,6 +1655,8 @@ func (s *TerminalRenderer) Render(newbuf *RenderBuffer) {
 			// TODO: Should we optimize for inline mode as well? If so, we need
 			// to know the actual cursor position to use [ansi.DECSTBM].
 			s.scrollOptimize(newbuf)
+		} else {
+			s.oldhash, s.newhash = nil, nil
 		}
 
 		var changedLines int
