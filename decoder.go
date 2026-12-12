@@ -486,7 +486,12 @@ func (p *EventDecoder) parseCsi(b []byte) (int, Event) {
 		}
 		id, _, _ := pa.Param(0, 1)
 		mod, _, _ := pa.Param(1, 1)
-		if paramsLen > 2 && !pa[1].HasMore() || id != 1 {
+		// A third field is the key's associated text, from the Kitty
+		// keyboard protocol's report associated text flag:
+		// CSI 1 ; <modifiers>[:<event type>] ; <text> A. These keys have no
+		// text, but Alacritty on macOS sends one for them, the private use
+		// character AppKit gives the key (U+F700 for up), so it is ignored.
+		if id != 1 {
 			break
 		}
 		if paramsLen > 1 && id == 1 && mod != -1 {
