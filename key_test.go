@@ -617,6 +617,32 @@ func TestParseSequence(t *testing.T) {
 			[]byte("\x1b[1;4:3B"),
 			[]Event{KeyReleaseEvent{Mod: ModShift | ModAlt, Code: KeyDown}},
 		},
+		// Associated text, as Alacritty on macOS sends it with these keys:
+		// AppKit's private use characters, U+F700 for up and so on.
+		seqTest{
+			[]byte("\x1b[1;1;63232A"),
+			[]Event{KeyPressEvent{Code: KeyUp}},
+		},
+		seqTest{
+			[]byte("\x1b[1;5;63233B"),
+			[]Event{KeyPressEvent{Mod: ModCtrl, Code: KeyDown}},
+		},
+		seqTest{
+			[]byte("\x1b[1;1;63273H"),
+			[]Event{KeyPressEvent{Code: KeyHome}},
+		},
+		seqTest{
+			[]byte("\x1b[1;1;63236P"),
+			[]Event{KeyPressEvent{Code: KeyF1}},
+		},
+		seqTest{
+			[]byte("\x1b[1;4:2;63235C"),
+			[]Event{KeyPressEvent{Mod: ModShift | ModAlt, Code: KeyRight, IsRepeat: true}},
+		},
+		seqTest{
+			[]byte("\x1b[1;1:3;63234D"),
+			[]Event{KeyReleaseEvent{Code: KeyLeft}},
+		},
 		seqTest{
 			[]byte("\x1b[8~"),
 			[]Event{KeyPressEvent{Code: KeyEnd}},
