@@ -2325,6 +2325,50 @@ func TestRendererClearsRowsAFrameGotBack(t *testing.T) {
 	}
 }
 
+// A short run of unchanged cells is written again only when that is cheaper
+// than moving the cursor past it, counting the pen changes writing it takes,
+// not just its text. So a styled run between two changed cells, where an
+// application may draw an image, is left alone.
+func TestRendererSkipsStyledRun(t *testing.T) {
+	var buf bytes.Buffer
+	r := NewTerminalRenderer(&buf, []string{"TERM=xterm-256color"})
+	r.SetColorProfile(colorprofile.TrueColor)
+	r.SetFullscreen(true)
+	r.Resize(10, 1)
+
+	scr := NewScreenBuffer(10, 1)
+	frame := func(content string) string {
+		t.Helper()
+		scr.Clear()
+		NewStyledString(content).Draw(scr, scr.Bounds())
+		buf.Reset()
+		r.Render(scr.RenderBuffer)
+		if err := r.Flush(); err != nil {
+			t.Fatalf("failed to flush renderer: %v", err)
+		}
+		return buf.String()
+	}
+
+	row := func(l, r string) string {
+		return "\x1b[32m" + l + "\x1b[m\x1b[8;44mbcd\x1b[m\x1b[32m" + r + "\x1b[m"
+	}
+	frame(row("A", "E"))
+	out := frame(row("X", "Y"))
+	if strings.Contains(out, "bcd") || r.Painted(Rect(1, 0, 3, 1)) {
+		t.Errorf("the styled run between the changed cells was written again: %q", out)
+	}
+	if !r.Painted(Rect(0, 0, 1, 1)) || !r.Painted(Rect(4, 0, 1, 1)) {
+		t.Errorf("the changed cells weren't painted: %q", out)
+	}
+
+	// Unstyled, the same run costs less to write than to move past.
+	frame("AbcdE")
+	out = frame("XbcdY")
+	if !strings.Contains(out, "XbcdY") {
+		t.Errorf("the unstyled run wasn't written through: %q", out)
+	}
+}
+
 // A render records the cells it changed on screen, so an application that draws
 // over the text itself, an image say, knows what it has to draw again. Cells it
 // only moved the cursor past are not among them.

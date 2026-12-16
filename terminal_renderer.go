@@ -796,8 +796,9 @@ func (s *TerminalRenderer) putRange(newbuf *RenderBuffer, oldLine, newLine Line,
 				same++
 			} else {
 				// Moving the cursor past a run of unchanged cells is cheaper
-				// than writing them again, and leaves them alone.
-				if same > inline {
+				// than writing them again, and leaves them alone. Writing
+				// them costs their pen changes too, not just their text.
+				if same > inline || (same > 0 && s.rewriteCost(newLine, j-same, j) > inline+s.penCost(newLine.At(j-same-1), newCell)) {
 					s.emitRange(newbuf, newLine[start:], j-same-start)
 					s.move(newbuf, j, y)
 					start = j
@@ -818,6 +819,49 @@ func (s *TerminalRenderer) putRange(newbuf *RenderBuffer, oldLine, newLine Line,
 	}
 
 	return s.emitRange(newbuf, newLine[start:], end-start+1)
+}
+
+// penCost returns how many bytes take the pen from cell a's style and link
+// to cell b's, as [TerminalRenderer.updatePen] writes them. A nil cell is
+// the empty cell.
+func (s *TerminalRenderer) penCost(a, b *Cell) int {
+	if a == nil {
+		a = &EmptyCell
+	}
+	if b == nil {
+		b = &EmptyCell
+	}
+	n := 0
+	as, bs := ConvertStyle(a.Style, s.profile), ConvertStyle(b.Style, s.profile)
+	if !bs.Equal(&as) {
+		seq := bs.Diff(&as)
+		if bs.IsZero() && len(seq) > len(ansi.ResetStyle) {
+			seq = ansi.ResetStyle
+		}
+		n += len(seq)
+	}
+	al, bl := ConvertLink(a.Link, s.profile), ConvertLink(b.Link, s.profile)
+	if !bl.Equal(&al) {
+		n += len(ansi.SetHyperlink(bl.URL, bl.Params))
+	}
+	return n
+}
+
+// rewriteCost returns how many bytes writing line's cells from from up to
+// to again takes: their text, and the pen changes into each and on to the
+// cell at to.
+func (s *TerminalRenderer) rewriteCost(line Line, from, to int) int {
+	n := 0
+	pen := line.At(from - 1)
+	for k := from; k < to; k++ {
+		c := line.At(k)
+		if c.isWidePlaceholder() {
+			continue
+		}
+		n += s.penCost(pen, c) + max(len(c.Content), 1)
+		pen = c
+	}
+	return n + s.penCost(pen, line.At(to))
 }
 
 // clearToEnd clears the screen from the current cursor position to the end of
