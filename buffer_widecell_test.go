@@ -15,160 +15,182 @@ type wideCellEditor interface {
 	ClearArea(area Rectangle)
 	InsertCellArea(x, y, n int, c *Cell, area Rectangle)
 	DeleteCellArea(x, y, n int, c *Cell, area Rectangle)
+	InsertLineArea(y, n int, c *Cell, area Rectangle)
+	DeleteLineArea(y, n int, c *Cell, area Rectangle)
 	Resize(width, height int)
 }
 
 // TestWideCellEdits checks that no edit leaves part of a wide cell behind, and
-// that a RenderBuffer touches every column an edit changes.
+// that a RenderBuffer touches every cell an edit changes. Each row is a string
+// in which a wide character takes up two columns.
 func TestWideCellEdits(t *testing.T) {
 	x := &Cell{Content: "x", Width: 1}
 	wide := &Cell{Content: "世", Width: 2}
 
 	tests := []struct {
-		name string
-		line []string
-		edit func(e wideCellEditor)
-		want []string
+		name  string
+		lines []string
+		edit  func(e wideCellEditor)
+		want  []string
 	}{
 		{
-			name: "narrow over head",
-			line: []string{"a", "世", "", "b"},
-			edit: func(e wideCellEditor) { e.SetCell(1, 0, x) },
-			want: []string{"a", "x", " ", "b"},
+			name:  "narrow over head",
+			lines: []string{"a世b"},
+			edit:  func(e wideCellEditor) { e.SetCell(1, 0, x) },
+			want:  []string{"ax b"},
 		},
 		{
-			name: "narrow over placeholder",
-			line: []string{"a", "世", "", "b"},
-			edit: func(e wideCellEditor) { e.SetCell(2, 0, x) },
-			want: []string{"a", " ", "x", "b"},
+			name:  "narrow over placeholder",
+			lines: []string{"a世b"},
+			edit:  func(e wideCellEditor) { e.SetCell(2, 0, x) },
+			want:  []string{"a xb"},
 		},
 		{
-			name: "wide over narrow and head",
-			line: []string{"a", "世", ""},
-			edit: func(e wideCellEditor) { e.SetCell(0, 0, wide) },
-			want: []string{"世", "", " "},
+			name:  "wide over narrow and head",
+			lines: []string{"a世"},
+			edit:  func(e wideCellEditor) { e.SetCell(0, 0, wide) },
+			want:  []string{"世 "},
 		},
 		{
-			name: "wide over placeholder",
-			line: []string{"世", "", "b"},
-			edit: func(e wideCellEditor) { e.SetCell(1, 0, wide) },
-			want: []string{" ", "世", ""},
+			name:  "wide over placeholder",
+			lines: []string{"世b"},
+			edit:  func(e wideCellEditor) { e.SetCell(1, 0, wide) },
+			want:  []string{" 世"},
 		},
 		{
-			name: "fill cuts wide cells at both edges",
-			line: []string{"世", "", "世", "", "世", ""},
-			edit: func(e wideCellEditor) { e.FillArea(x, Rect(1, 0, 4, 1)) },
-			want: []string{" ", "x", "x", "x", "x", " "},
+			name:  "fill cuts wide cells at both edges",
+			lines: []string{"世世世"},
+			edit:  func(e wideCellEditor) { e.FillArea(x, Rect(1, 0, 4, 1)) },
+			want:  []string{" xxxx "},
 		},
 		{
-			name: "clear cuts wide cells at both edges",
-			line: []string{"世", "", "世", "", "世", ""},
-			edit: func(e wideCellEditor) { e.ClearArea(Rect(1, 0, 4, 1)) },
-			want: []string{" ", " ", " ", " ", " ", " "},
+			name:  "clear cuts wide cells at both edges",
+			lines: []string{"世世世"},
+			edit:  func(e wideCellEditor) { e.ClearArea(Rect(1, 0, 4, 1)) },
+			want:  []string{"      "},
 		},
 		{
-			name: "insert before wide cell",
-			line: []string{"a", "世", "", "b", " "},
-			edit: func(e wideCellEditor) { e.InsertCellArea(1, 0, 1, nil, Rect(0, 0, 5, 1)) },
-			want: []string{"a", " ", "世", "", "b"},
+			name:  "insert before wide cell",
+			lines: []string{"a世b "},
+			edit:  func(e wideCellEditor) { e.InsertCellArea(1, 0, 1, nil, Rect(0, 0, 5, 1)) },
+			want:  []string{"a 世b"},
 		},
 		{
-			name: "insert inside wide cell",
-			line: []string{"a", "世", "", "b", " "},
-			edit: func(e wideCellEditor) { e.InsertCellArea(2, 0, 1, nil, Rect(0, 0, 5, 1)) },
-			want: []string{"a", " ", " ", " ", "b"},
+			name:  "insert inside wide cell",
+			lines: []string{"a世b "},
+			edit:  func(e wideCellEditor) { e.InsertCellArea(2, 0, 1, nil, Rect(0, 0, 5, 1)) },
+			want:  []string{"a   b"},
 		},
 		{
-			name: "insert pushes wide cell across edge",
-			line: []string{"a", "b", "c", "世", ""},
-			edit: func(e wideCellEditor) { e.InsertCellArea(0, 0, 1, nil, Rect(0, 0, 5, 1)) },
-			want: []string{" ", "a", "b", "c", " "},
+			name:  "insert pushes wide cell across edge",
+			lines: []string{"abc世"},
+			edit:  func(e wideCellEditor) { e.InsertCellArea(0, 0, 1, nil, Rect(0, 0, 5, 1)) },
+			want:  []string{" abc "},
 		},
 		{
-			name: "insert with wide cell across margin",
-			line: []string{"a", "b", "世", "", "c"},
-			edit: func(e wideCellEditor) { e.InsertCellArea(0, 0, 1, nil, Rect(0, 0, 3, 1)) },
-			want: []string{" ", "a", "b", " ", "c"},
+			name:  "insert with wide cell across margin",
+			lines: []string{"ab世c"},
+			edit:  func(e wideCellEditor) { e.InsertCellArea(0, 0, 1, nil, Rect(0, 0, 3, 1)) },
+			want:  []string{" ab c"},
 		},
 		{
-			name: "delete before wide cell",
-			line: []string{"a", "世", "", "b"},
-			edit: func(e wideCellEditor) { e.DeleteCellArea(0, 0, 1, nil, Rect(0, 0, 4, 1)) },
-			want: []string{"世", "", "b", " "},
+			name:  "delete before wide cell",
+			lines: []string{"a世b"},
+			edit:  func(e wideCellEditor) { e.DeleteCellArea(0, 0, 1, nil, Rect(0, 0, 4, 1)) },
+			want:  []string{"世b "},
 		},
 		{
-			name: "delete head of wide cell",
-			line: []string{"a", "世", "", "b"},
-			edit: func(e wideCellEditor) { e.DeleteCellArea(1, 0, 1, nil, Rect(0, 0, 4, 1)) },
-			want: []string{"a", " ", "b", " "},
+			name:  "delete head of wide cell",
+			lines: []string{"a世b"},
+			edit:  func(e wideCellEditor) { e.DeleteCellArea(1, 0, 1, nil, Rect(0, 0, 4, 1)) },
+			want:  []string{"a b "},
 		},
 		{
-			name: "delete inside wide cell",
-			line: []string{"a", "世", "", "b"},
-			edit: func(e wideCellEditor) { e.DeleteCellArea(2, 0, 1, nil, Rect(0, 0, 4, 1)) },
-			want: []string{"a", " ", "b", " "},
+			name:  "delete inside wide cell",
+			lines: []string{"a世b"},
+			edit:  func(e wideCellEditor) { e.DeleteCellArea(2, 0, 1, nil, Rect(0, 0, 4, 1)) },
+			want:  []string{"a b "},
 		},
 		{
-			name: "delete with wide cell across margin",
-			line: []string{"a", "b", "世", "", "c"},
-			edit: func(e wideCellEditor) { e.DeleteCellArea(0, 0, 1, nil, Rect(0, 0, 3, 1)) },
-			want: []string{"b", " ", " ", " ", "c"},
+			name:  "delete with wide cell across margin",
+			lines: []string{"ab世c"},
+			edit:  func(e wideCellEditor) { e.DeleteCellArea(0, 0, 1, nil, Rect(0, 0, 3, 1)) },
+			want:  []string{"b   c"},
 		},
 		{
-			name: "delete at negative column",
-			line: []string{"a", "b"},
-			edit: func(e wideCellEditor) { e.DeleteCellArea(-1, 0, 1, nil, Rect(-1, 0, 3, 1)) },
-			want: []string{"a", "b"},
+			name:  "delete at negative column",
+			lines: []string{"ab"},
+			edit:  func(e wideCellEditor) { e.DeleteCellArea(-1, 0, 1, nil, Rect(-1, 0, 3, 1)) },
+			want:  []string{"ab"},
 		},
 		{
-			name: "narrowing cuts wide cell",
-			line: []string{"a", "世", ""},
-			edit: func(e wideCellEditor) { e.Resize(2, 1) },
-			want: []string{"a", " "},
+			name:  "insert line with wide cells across margins",
+			lines: []string{"a世世", "ab世c"},
+			edit:  func(e wideCellEditor) { e.InsertLineArea(0, 1, nil, Rect(2, 0, 2, 2)) },
+			want:  []string{"a    ", "ab  c"},
+		},
+		{
+			name:  "delete line with wide cells across margins",
+			lines: []string{"ab世c", "a世世"},
+			edit:  func(e wideCellEditor) { e.DeleteLineArea(0, 1, nil, Rect(2, 0, 2, 2)) },
+			want:  []string{"ab  c", "a    "},
+		},
+		{
+			name:  "narrowing cuts wide cell",
+			lines: []string{"a世"},
+			edit:  func(e wideCellEditor) { e.Resize(2, 1) },
+			want:  []string{"a "},
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			want := cells(tt.want...)
+			want := rows(tt.want)
 
-			b := &Buffer{Lines: []Line{cells(tt.line...)}}
+			b := &Buffer{Lines: rows(tt.lines)}
 			tt.edit(b)
-			if got := b.Lines[0]; !slices.Equal(got, want) {
-				t.Errorf("Buffer: got %q, want %q", contents(got), tt.want)
+			for y, got := range b.Lines {
+				if !slices.Equal(got, want[y]) {
+					t.Errorf("Buffer line %d: got %q, want %q", y, contents(got), contents(want[y]))
+				}
 			}
 
-			r := NewRenderBuffer(len(tt.line), 1)
-			r.Lines[0] = cells(tt.line...)
-			before := slices.Clone(r.Lines[0])
+			before := rows(tt.lines)
+			r := NewRenderBuffer(len(before[0]), len(before))
+			r.Lines = rows(tt.lines)
 			tt.edit(r)
-			got := r.Lines[0]
-			if !slices.Equal(got, want) {
-				t.Errorf("RenderBuffer: got %q, want %q", contents(got), tt.want)
-			}
-			touched := r.Touched[0]
-			for i := range min(len(before), len(got)) {
-				if before[i] != got[i] && (touched == nil || i < touched.FirstCell || i >= touched.LastCell) {
-					t.Errorf("column %d changed but is not touched: %+v", i, touched)
+			for y, got := range r.Lines {
+				if !slices.Equal(got, want[y]) {
+					t.Errorf("RenderBuffer line %d: got %q, want %q", y, contents(got), contents(want[y]))
+				}
+				touched := r.Touched[y]
+				for x := range min(len(before[y]), len(got)) {
+					if before[y][x] != got[x] && (touched == nil || x < touched.FirstCell || x >= touched.LastCell) {
+						t.Errorf("cell (%d, %d) changed but is not touched: %+v", x, y, touched)
+					}
 				}
 			}
 		})
 	}
 }
 
-// cells builds a line from one entry per column, where "" is the placeholder
-// that follows a wide cell.
-func cells(cols ...string) Line {
-	l := make(Line, len(cols))
-	for i, s := range cols {
-		if s != "" {
-			l[i] = Cell{Content: s, Width: ansi.StringWidth(s)}
+// rows builds a line from each string, giving a wide character its
+// placeholder.
+func rows(ss []string) []Line {
+	lines := make([]Line, len(ss))
+	for i, s := range ss {
+		for _, r := range s {
+			w := ansi.StringWidth(string(r))
+			lines[i] = append(lines[i], Cell{Content: string(r), Width: w})
+			for range w - 1 {
+				lines[i] = append(lines[i], Cell{})
+			}
 		}
 	}
-	return l
+	return lines
 }
 
-// contents lists a line's cells the way cells takes them.
+// contents lists a line's cells, with "" for a placeholder.
 func contents(l Line) []string {
 	s := make([]string, len(l))
 	for i, c := range l {

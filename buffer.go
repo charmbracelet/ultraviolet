@@ -488,6 +488,12 @@ func (b *Buffer) InsertLine(y, n int, c *Cell) {
 // rectangle's horizontal bounds are affected. Lines are pushed out of the
 // rectangle bounds and lost. This follows terminal [ansi.IL] behavior.
 func (b *Buffer) InsertLineArea(y, n int, c *Cell, area Rectangle) {
+	b.insertLineArea(y, n, c, area, nil)
+}
+
+// insertLineArea is [Buffer.InsertLineArea]. It passes touch the columns of
+// each line it blanks a wide cell on, as [Buffer.cutSides] does.
+func (b *Buffer) insertLineArea(y, n int, c *Cell, area Rectangle, touch func(x, y, n int)) {
 	if n <= 0 || y < area.Min.Y || y >= area.Max.Y || y >= b.Height() {
 		return
 	}
@@ -496,6 +502,7 @@ func (b *Buffer) InsertLineArea(y, n int, c *Cell, area Rectangle) {
 	if y+n > area.Max.Y {
 		n = area.Max.Y - y
 	}
+	b.cutSides(y, area, touch)
 
 	// Move existing lines down within the bounds
 	for i := area.Max.Y - 1; i >= y+n; i-- {
@@ -519,6 +526,12 @@ func (b *Buffer) InsertLineArea(y, n int, c *Cell, area Rectangle) {
 // new blank lines are created at the bottom. This follows terminal [ansi.DL]
 // behavior.
 func (b *Buffer) DeleteLineArea(y, n int, c *Cell, area Rectangle) {
+	b.deleteLineArea(y, n, c, area, nil)
+}
+
+// deleteLineArea is [Buffer.DeleteLineArea]. It passes touch the columns of
+// each line it blanks a wide cell on, as [Buffer.cutSides] does.
+func (b *Buffer) deleteLineArea(y, n int, c *Cell, area Rectangle, touch func(x, y, n int)) {
 	if n <= 0 || y < area.Min.Y || y >= area.Max.Y || y >= b.Height() {
 		return
 	}
@@ -527,6 +540,7 @@ func (b *Buffer) DeleteLineArea(y, n int, c *Cell, area Rectangle) {
 	if n > area.Max.Y-y {
 		n = area.Max.Y - y
 	}
+	b.cutSides(y, area, touch)
 
 	// Shift cells up within the bounds
 	for dst := y; dst < area.Max.Y-n; dst++ {
@@ -550,6 +564,19 @@ func (b *Buffer) DeleteLineArea(y, n int, c *Cell, area Rectangle) {
 // specified, it deletes lines in the entire buffer.
 func (b *Buffer) DeleteLine(y, n int, c *Cell) {
 	b.DeleteLineArea(y, n, c, b.Bounds())
+}
+
+// cutSides blanks the wide cells that cross the left or right side of area on
+// lines [y, area.Max.Y), which moving cells between the lines would split. A
+// non-nil touch is passed the columns of each line, from the area's columns
+// widened to take in the cells it blanked.
+func (b *Buffer) cutSides(y int, area Rectangle, touch func(x, y, n int)) {
+	for i := max(y, 0); i < min(area.Max.Y, len(b.Lines)); i++ {
+		lo, hi := b.Lines[i].cutEdges(area.Min.X, area.Max.X)
+		if touch != nil {
+			touch(lo, i, hi-lo)
+		}
+	}
 }
 
 // InsertCell inserts new cells at the given position, with the given optional
@@ -758,7 +785,7 @@ func (b *RenderBuffer) InsertLine(y, n int, c *Cell) {
 // rectangle's horizontal bounds are affected. Lines are pushed out of the
 // rectangle bounds and lost. This follows terminal [ansi.IL] behavior.
 func (b *RenderBuffer) InsertLineArea(y, n int, c *Cell, area Rectangle) {
-	b.Buffer.InsertLineArea(y, n, c, area)
+	b.insertLineArea(y, n, c, area, b.TouchLine)
 	for i := area.Min.Y; i < area.Max.Y; i++ {
 		b.TouchLine(area.Min.X, i, area.Max.X-area.Min.X)
 		b.TouchLine(area.Min.X, i-n, area.Max.X-area.Min.X)
@@ -778,7 +805,7 @@ func (b *RenderBuffer) DeleteLine(y, n int, c *Cell) {
 // new blank lines are created at the bottom. This follows terminal [ansi.DL]
 // behavior.
 func (b *RenderBuffer) DeleteLineArea(y, n int, c *Cell, area Rectangle) {
-	b.Buffer.DeleteLineArea(y, n, c, area)
+	b.deleteLineArea(y, n, c, area, b.TouchLine)
 	for i := area.Min.Y; i < area.Max.Y; i++ {
 		b.TouchLine(area.Min.X, i, area.Max.X-area.Min.X)
 		b.TouchLine(area.Min.X, i+n, area.Max.X-area.Min.X)
