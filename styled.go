@@ -512,6 +512,8 @@ func ReadStyle(params ansi.Params, pen *Style) {
 			pen.Attrs |= AttrConceal
 		case 9: // Crossed-out/Strikethrough
 			pen.Attrs |= AttrStrikethrough
+		case 21: // Double Underline
+			pen.Underline = UnderlineStyleDouble
 		case 22: // Normal Intensity (not bold or faint)
 			pen.Attrs &^= (AttrBold | AttrFaint)
 		case 23: // Not italic, not Fraktur
