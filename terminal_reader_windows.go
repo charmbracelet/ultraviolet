@@ -119,6 +119,13 @@ func (d *TerminalReader) serializeWin32InputRecords(records []xwindows.InputReco
 				// decoding them along the way.
 				// This is similar to [TerminalReader.storeGraphemeRune] except
 				// that we need to write the events directly to the buffer.
+				//
+				// A character that is not on the keyboard layout comes as
+				// Alt+Numpad input: it is in the release of the Alt key. The
+				// other releases have no new characters.
+				if !kevent.KeyDown && (kevent.VirtualKeyCode != xwindows.VK_MENU || kevent.Char == 0) {
+					continue
+				}
 				if d.utf16Half[kd] {
 					// We have a half pair that needs to be decoded.
 					d.utf16Half[kd] = false
@@ -129,8 +136,8 @@ func (d *TerminalReader) serializeWin32InputRecords(records []xwindows.InputReco
 					// This is the first half of a UTF-16 surrogate pair.
 					d.utf16Half[kd] = true
 					d.utf16Buf[kd][0] = kevent.Char
-				} else if kevent.KeyDown {
-					// Just a regular key press character encoded in VT.
+				} else {
+					// Just a regular character encoded in VT.
 					buf.WriteRune(kevent.Char)
 				}
 			} else {
