@@ -181,6 +181,9 @@ func (d *TerminalReader) StreamEvents(ctx context.Context, eventc chan<- Event) 
 
 			if n > 0 {
 				buf.Next(n)
+			} else if timedout {
+				// Wait for more input before retrying an incomplete UTF-8 rune.
+				continue
 			}
 
 			if buf.Len() > 0 {
@@ -318,9 +321,9 @@ func (d *eventScanner) scanEvents(buf []byte, expired bool) (total int, events [
 						}
 					}
 				case UnknownEvent:
-					if !expired {
-						// If the event is unknown and we are not expired, we
-						// return need to try to decode the buffer again.
+					// A paste can split a UTF-8 rune across reads separated
+					// by more than EscTimeout. Keep the prefix for the next read.
+					if !expired || !utf8.FullRune(buf) {
 						return total, events
 					}
 				default:

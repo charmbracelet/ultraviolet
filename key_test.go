@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
@@ -935,6 +936,28 @@ func TestReadLongInput(t *testing.T) {
 	if !reflect.DeepEqual(expect, events) {
 		t.Errorf("unexpected messages, expected:\n    %+v\ngot:\n    %+v", expect, events)
 	}
+}
+
+func TestBracketedPasteSplitUTF8(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, char := range []string{"é", "至", "🌏"} {
+			for split := 1; split < len(char); split++ {
+				r, w := io.Pipe()
+				go func() {
+					defer w.Close()
+					io.WriteString(w, "\x1b[200~a"+char[:split])
+					time.Sleep(3 * DefaultEscTimeout)
+					io.WriteString(w, char[split:]+"b\x1b[201~")
+				}()
+
+				got := testReadInputs(t, r)
+				want := []Event{PasteStartEvent{}, PasteEvent{"a" + char + "b"}, PasteEndEvent{}}
+				if !reflect.DeepEqual(got, want) {
+					t.Errorf("%q split after byte %d: got %#v, want %#v", char, split, got, want)
+				}
+			}
+		}
+	})
 }
 
 func TestReadInput(t *testing.T) {
