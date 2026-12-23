@@ -171,6 +171,11 @@ func (d *TerminalReader) StreamEvents(ctx context.Context, eventc chan<- Event) 
 		case <-timeout.C:
 			d.logf("timeout reached")
 
+			if isPartialPrivateCSI(buf.Bytes()) {
+				// Wait for the rest, the next read sets the timeout again.
+				continue
+			}
+
 			// Timeout reached process the buffer including any incomplete sequences.
 			var n int // n is the number of bytes processed
 			timedout := time.Now().After(ttimeout)
@@ -220,6 +225,23 @@ func (d *TerminalReader) StreamEvents(ctx context.Context, eventc chan<- Event) 
 			}
 		}
 	}
+}
+
+// isPartialPrivateCSI reports whether b is a CSI sequence with a private marker,
+// such as a mode report or an SGR mouse event, that is missing its final byte.
+// No key press starts like this, so there is no ambiguity for the escape
+// timeout to resolve, and flushing it would turn the rest into typed keys.
+func isPartialPrivateCSI(b []byte) bool {
+	if len(b) < 3 || b[0] != ansi.ESC || b[1] != '[' || b[2] < '<' || b[2] > '?' {
+		return false
+	}
+	for _, c := range b[3:] {
+		// Parameter and intermediate bytes.
+		if c < 0x20 || c > 0x3F {
+			return false
+		}
+	}
+	return true
 }
 
 // SetLogger sets the logger to use for debugging. If nil, no logging will be
