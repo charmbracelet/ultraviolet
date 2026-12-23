@@ -198,3 +198,20 @@ func contents(l Line) []string {
 	}
 	return s
 }
+
+func TestSetOverlappingWideCell(t *testing.T) {
+	for _, render := range []bool{false, true} {
+		b := NewRenderBuffer(4, 1)
+		b.Lines = rows([]string{"a世b"})
+		source := b.CellAt(1, 0)
+		if render {
+			b.SetCell(0, 0, source)
+		} else {
+			b.Buffer.SetCell(0, 0, source)
+		}
+		want := rows([]string{"世 b"})[0]
+		if !slices.Equal(b.Lines[0], want) {
+			t.Errorf("render=%v: got %q, want %q", render, contents(b.Lines[0]), contents(want))
+		}
+	}
+}

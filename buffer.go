@@ -52,6 +52,12 @@ func (l Line) set(x int, c *Cell) (lo, hi int) {
 		return x, x
 	}
 
+	// The input may point into this line, which cutEdges can overwrite.
+	if c != nil {
+		cell := *c
+		c = &cell
+	}
+
 	w := 1
 	if c != nil && c.Width > 1 {
 		w = c.Width
