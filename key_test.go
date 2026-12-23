@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
@@ -935,6 +936,48 @@ func TestReadLongInput(t *testing.T) {
 	if !reflect.DeepEqual(expect, events) {
 		t.Errorf("unexpected messages, expected:\n    %+v\ngot:\n    %+v", expect, events)
 	}
+}
+
+// A reply such as a mode report, or a mouse event, can reach the reader in two
+// pieces with a pause longer than the escape timeout between them. It must come
+// out whole, not as an unknown event followed by the tail as typed keys.
+func TestReadInputSplitPrivateCSI(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, seq := range []string{"\x1b[?2026;0$y", "\x1b[?62;22c", "\x1b[<35;20;10M"} {
+			_, want := new(EventDecoder).Decode([]byte(seq))
+			for cut := len("\x1b[?"); cut < len(seq); cut++ {
+				r, w := io.Pipe()
+				go func() {
+					defer w.Close()
+					_, _ = io.WriteString(w, seq[:cut])
+					time.Sleep(3 * DefaultEscTimeout)
+					_, _ = io.WriteString(w, seq[cut:]+"a")
+				}()
+
+				got := testReadInputs(t, r)
+				if want := []Event{want, KeyPressEvent{Code: 'a', Text: "a"}}; !reflect.DeepEqual(got, want) {
+					t.Errorf("%q split after byte %d:\n got %#v\nwant %#v", seq, cut, got, want)
+				}
+			}
+		}
+	})
+}
+
+// A sequence that never completes is still reported when the input ends.
+func TestReadInputUnfinishedPrivateCSI(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, w := io.Pipe()
+		go func() {
+			defer w.Close()
+			_, _ = io.WriteString(w, "\x1b[?20")
+			time.Sleep(3 * DefaultEscTimeout)
+		}()
+
+		got := testReadInputs(t, r)
+		if want := []Event{UnknownEvent("\x1b[?20")}; !reflect.DeepEqual(got, want) {
+			t.Errorf("got %#v, want %#v", got, want)
+		}
+	})
 }
 
 func TestReadInput(t *testing.T) {
