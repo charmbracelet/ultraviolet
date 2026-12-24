@@ -20,6 +20,7 @@ package conformance
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
@@ -436,6 +437,61 @@ func Seeds() [][]byte {
 			opByte(OpDrawLine), 0, last, endOfLine,
 			opByte(OpRender),
 		})
+	}
+
+	// Plain seeds, so the fuzzer starts from the cell-level diff too. Every row
+	// the seeds above draw holds a drift-prone cluster, and a row like that is
+	// repainted whole rather than diffed. Each frame here reaches a different
+	// way of changing cells: writing them, erasing them, moving them, and
+	// writing them to move the cursor over them.
+	index := func(cluster string) byte { return byte(slices.Index(corpusAlphabet, cluster)) }
+	a, b, c, x, dot, space := index("a"), index("b"), index("c"), index("X"), index("."), index(" ")
+	for mode := byte(0); mode < 8; mode++ {
+		seed := []byte{
+			14, 2, // 20x4
+			mode,
+			opByte(OpDrawLine), 0, a, b, c, a, b, c, a, b, c, a, endOfLine,
+			opByte(OpDrawLine), 1,
+		}
+		seed = append(seed, slices.Repeat([]byte{a}, 16)...)
+		seed = append(seed, endOfLine, opByte(OpRender))
+		// Both ends of row 0 change and its middle doesn't, and the middle of
+		// row 1 empties, far enough to erase rather than write.
+		seed = append(seed, opByte(OpDrawLine), 0, c, b, c, a, b, c, a, b, c, c, endOfLine)
+		seed = append(seed, opByte(OpDrawLine), 1, b)
+		seed = append(seed, slices.Repeat([]byte{space}, 14)...)
+		seed = append(seed, b, endOfLine, opByte(OpRender))
+		// Row 0 loses a cell, so the rest of it moves.
+		seed = append(seed, opByte(OpDrawLine), 0, b, c, a, b, c, a, b, c, c, endOfLine, opByte(OpRender))
+		// Row 1 gains blanks on the left.
+		seed = append(seed, opByte(OpDrawLine), 1)
+		seed = append(seed, slices.Repeat([]byte{space}, 6)...)
+		seed = append(seed, b, endOfLine, opByte(OpRender))
+		// Row 0 ends at the cell that changed, and the cursor ends up on row 2.
+		seed = append(seed, opByte(OpDrawLine), 0, b, c, x, endOfLine)
+		seed = append(seed, opByte(OpDrawLine), 2, a, b, c, endOfLine, opByte(OpRender))
+		// Going back up to row 0 is cheapest by writing the cell before the
+		// change.
+		seed = append(seed, opByte(OpDrawLine), 0, b, dot, x, endOfLine, opByte(OpRender))
+		// Row 1 empties.
+		seed = append(seed, opByte(OpDrawLine), 1, endOfLine, opByte(OpRender))
+
+		// Every row moves up one, which may be scrolled rather than written.
+		scroll := []byte{
+			14, 2, // 20x4
+			mode,
+			opByte(OpDrawLine), 0, a, a, a, endOfLine,
+			opByte(OpDrawLine), 1, b, b, b, endOfLine,
+			opByte(OpDrawLine), 2, c, c, c, endOfLine,
+			opByte(OpDrawLine), 3, x, x, x, endOfLine,
+			opByte(OpRender),
+			opByte(OpDrawLine), 0, b, b, b, endOfLine,
+			opByte(OpDrawLine), 1, c, c, c, endOfLine,
+			opByte(OpDrawLine), 2, x, x, x, endOfLine,
+			opByte(OpDrawLine), 3, dot, dot, dot, endOfLine,
+			opByte(OpRender),
+		}
+		seeds = append(seeds, seed, scroll)
 	}
 
 	return seeds

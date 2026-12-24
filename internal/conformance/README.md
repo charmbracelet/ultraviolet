@@ -61,12 +61,13 @@ it, and checks a property of the result. Go's fuzzer mutates the raw bytes and
 uses coverage feedback to steer toward programs that reach new renderer code,
 which is what finds the combinations nobody thinks to write by hand.
 
-| Target                    | Property |
-| ------------------------- | -------- |
-| `FuzzRenderer`            | An incrementally rendered screen matches a full repaint of the same frame. |
-| `FuzzRendererIdempotent`  | Rendering an unchanged buffer twice leaves the screen alone. |
-| `FuzzRedrawResyncs`       | A forced repaint recovers from any state the renderer drifted into. |
-| `FuzzScreenShowsContent`  | Every cluster the buffer holds on the last drawn row reaches the screen. |
+| Target                     | Property |
+| -------------------------- | -------- |
+| `FuzzRenderer`             | An incrementally rendered screen matches a full repaint of the same frame. |
+| `FuzzRendererIdempotent`   | Rendering an unchanged buffer twice leaves the screen alone. |
+| `FuzzRedrawResyncs`        | A forced repaint recovers from any state the renderer drifted into. |
+| `FuzzScreenShowsContent`   | Every cluster the buffer holds on the last drawn row reaches the screen. |
+| `FuzzPaintedCoversChanges` | Every cell a render changes on screen is one it reports as painted. |
 
 Each target also runs both ways the renderer can own a screen, chosen per
 program:
@@ -107,6 +108,10 @@ grapheme cluster is and that disagreement is the subject of these tests:
 
 Neither is redundant. A bug that only appears under legacy widths is invisible
 to x/vt, and a disagreement between the two is itself worth investigating.
+
+The exception is `FuzzPaintedCoversChanges`, which runs against x/vt alone. It
+marks cells behind the renderer's back, and only x/vt can set a cell without
+moving the cursor the renderer is tracking.
 
 ## The corpus
 

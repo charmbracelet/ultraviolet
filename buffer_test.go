@@ -805,6 +805,14 @@ func TestBufferAreaOutsideBuffer(t *testing.T) {
 		b.InsertLineArea(0, 1, cell, Rect(0, 0, 4, 10))
 		b.DeleteLineArea(0, 1, cell, Rect(0, 0, 4, 10))
 		b.InsertCellArea(0, 0, 1, cell, Rect(0, 0, 10, 4))
+		b.InsertLineArea(0, 1, cell, Rect(-2, 0, 12, 10))
+		b.DeleteLineArea(0, 1, cell, Rect(-2, 0, 12, 10))
+		for y, line := range b.Touched {
+			if line != nil && (line.FirstCell < 0 || line.LastCell > b.Width()) {
+				t.Errorf("line %d: touched interval [%d, %d) exceeds buffer width %d",
+					y, line.FirstCell, line.LastCell, b.Width())
+			}
+		}
 	})
 }
 

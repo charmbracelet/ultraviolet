@@ -2,6 +2,8 @@ package uv
 
 import (
 	"image/color"
+	"math/rand/v2"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -648,5 +650,118 @@ func TestPassThroughDoesNotAffectWidth(t *testing.T) {
 	}
 	if lineHasDrift(ansi.WcWidth, buf.Line(0)) {
 		t.Error("a line holding a pass-through sequence was flagged drift-prone")
+	}
+}
+
+// TestIndependentLine checks lines the quick read takes and lines it leaves
+// to the full one, under either width method.
+func TestIndependentLine(t *testing.T) {
+	for _, c := range []struct {
+		line string
+		last bool
+		want bool
+	}{
+		{"plain \x1b[1mbold\x1b[m tail", false, true},
+		{"\x1b[38;2;1;2;3m│\x1b[m 世界", false, true},
+		{"x\x1b[?25h", false, true},
+		{"", false, true},
+		{"\x1b[1mbold\x1b[22m", false, true}, // the last style is no reset: read in full
+		{"x\x1b]8;;https://x.y\x07link\x1b]8;;\x07", false, true},
+		{"x\x1b]8;;https://x.y\x1b\\link\x1b]8;;\x1b\\y", false, true},
+		{"x\x1b]8;;\x07y", false, true},
+		{"x\x1b]0;title\x07", false, true},                             // an OSC other than a link: read in full
+		{"e\u0301", false, true},                                       // a mark after its base
+		{"\x1b[1mbold", false, false},                                  // a style left open
+		{"\x1b[1mbold", true, true},                                    // the same on the last line
+		{"x\x1b]8;;https://x.y\x07link", false, false},                 // a link left open
+		{"x\x1b]8;id=1;\x07y", false, false},                           // a link closed with params, which stay
+		{"x\x1b]8;;https://x.y\x1b[1m\x07\x1b]8;;\x07y", false, false}, // a link cut short by a sequence
+		{"x\x1b]8;;", false, false},                                    // a link left unterminated
+		{"x\x1b_Gx\x1b\\", false, false},                               // a sequence waiting for a cell
+		{"x\x1b_Gx\x1b\\", true, false},                                // the same on the last line
+		{"x\x1b[1", false, false},                                      // a sequence left open
+		{"x\x1b[0\x1b[7m", false, false},                               // a sequence cut short by the next
+		{"\u0301x\x1b[m", false, false},                                // a mark for the line above
+		{"\u0301x", true, false},                                       // the same on the last line
+		{"\x1b[m\u0301x", false, false},                                // the same, after a sequence
+		{"\t\u0301x", false, false},                                    // the same, after a control
+		{"x\xe4\xb8", false, false},                                    // a cut-off rune
+	} {
+		for _, m := range []ansi.Method{ansi.WcWidth, ansi.GraphemeWidth} {
+			if got := IndependentLine(m, c.line, c.last); got != c.want {
+				t.Errorf("method %d, %q, last %v: %v, want %v", m, c.line, c.last, got, c.want)
+			}
+		}
+	}
+}
+
+// TestIndependentLineDrawsTheSame holds IndependentLine to the rules
+// printString draws by: every line of a string whose lines are all
+// independent draws the same on its own as in the whole string. The lines are
+// random runs of fragments, most of them harmless and some of them what a
+// line drawn on its own would get wrong.
+func TestIndependentLineDrawsTheSame(t *testing.T) {
+	harmless := []string{
+		"plain", "x", " ", "e\u0301", "1\ufe0f\u20e3", "世界", "😀", "\u00a0",
+		"\x1b[1mbold\x1b[m", "\x1b[38;5;196mred\x1b[0m", "\x1b[48;2;10;20;30m bg \x1b[m",
+		"\x1b[1;4mboth\x1b[22;24m", "\x1b[1m\x1b[m",
+		"\x1b]8;;https://x.y\x07link\x1b]8;;\x07",
+		"\x1b]8;;https://x.y/Ü\x1b\\link\x1b]8;;\x1b\\", // Ü ends in 0x9c, the 8-bit ST
+		"\x1b[?25h", "\x1b7", "\x1b]0;title\x07", "\x1b]0;title\x1b\\", "\t", "\r",
+	}
+	harmful := []string{
+		"\x1b[7m", "\x1b]8;;https://x.y\x07", "\x1b]8;id=1;\x07",
+		"\x1b_Gx\x1b\\", "\x1bP1$r\x1b\\", "\x1b[1", "\x1b]0;title", "\x1b",
+		"\xe4\xb8", "\x9d", "\u0301", "\u200d", "\ufe0f",
+		"\u009b", "\u009d", "\u0090", "\u009f",
+	}
+
+	for _, m := range []ansi.Method{ansi.WcWidth, ansi.GraphemeWidth} {
+		rng := rand.New(rand.NewPCG(1, 2))
+		const runs = 20000
+		independent := 0
+		for range runs {
+			lines := make([]string, rng.IntN(4)+1)
+			for y := range lines {
+				var b strings.Builder
+				for range rng.IntN(6) {
+					if rng.IntN(5) == 0 {
+						b.WriteString(harmful[rng.IntN(len(harmful))])
+					} else {
+						b.WriteString(harmless[rng.IntN(len(harmless))])
+					}
+				}
+				lines[y] = b.String()
+			}
+
+			ok := true
+			for y, line := range lines {
+				ok = ok && IndependentLine(m, line, y == len(lines)-1)
+			}
+			if !ok {
+				continue
+			}
+			independent++
+
+			w, h := rng.IntN(20)+1, len(lines)
+			whole := NewScreenBuffer(w, h)
+			whole.Method = m
+			NewStyledString(strings.Join(lines, "\n")).Draw(whole, whole.Bounds())
+			apart := NewScreenBuffer(w, h)
+			apart.Method = m
+			for y, line := range lines {
+				NewStyledString(line).Draw(apart, Rect(0, y, w, 1))
+			}
+			for y := range h {
+				if got, want := apart.Line(y), whole.Line(y); !reflect.DeepEqual(got, want) {
+					t.Fatalf("method %d, width %d, lines %q: line %d drawn on its own is\n%q, in the whole string\n%q",
+						m, w, lines, y, got.Render(), want.Render())
+				}
+			}
+		}
+		// The harmful fragments must not crowd out what is being checked.
+		if independent < runs/4 {
+			t.Fatalf("method %d: only %d of %d strings had independent lines", m, independent, runs)
+		}
 	}
 }
