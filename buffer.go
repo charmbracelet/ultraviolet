@@ -354,6 +354,7 @@ func (b *Buffer) Bounds() Rectangle {
 
 // Resize resizes the buffer to the given width and height.
 func (b *Buffer) Resize(width int, height int) {
+	width, height = max(width, 0), max(height, 0)
 	curWidth, curHeight := b.Width(), b.Height()
 	if curWidth == width && curHeight == height {
 		// No need to resize if the dimensions are the same.
@@ -494,6 +495,7 @@ func (b *Buffer) InsertLineArea(y, n int, c *Cell, area Rectangle) {
 // insertLineArea is [Buffer.InsertLineArea]. It passes touch the columns of
 // each line it blanks a wide cell on, as [Buffer.cutSides] does.
 func (b *Buffer) insertLineArea(y, n int, c *Cell, area Rectangle, touch func(x, y, n int)) {
+	area = area.Intersect(b.Bounds())
 	if n <= 0 || y < area.Min.Y || y >= area.Max.Y || y >= b.Height() {
 		return
 	}
@@ -532,6 +534,7 @@ func (b *Buffer) DeleteLineArea(y, n int, c *Cell, area Rectangle) {
 // deleteLineArea is [Buffer.DeleteLineArea]. It passes touch the columns of
 // each line it blanks a wide cell on, as [Buffer.cutSides] does.
 func (b *Buffer) deleteLineArea(y, n int, c *Cell, area Rectangle, touch func(x, y, n int)) {
+	area = area.Intersect(b.Bounds())
 	if n <= 0 || y < area.Min.Y || y >= area.Max.Y || y >= b.Height() {
 		return
 	}
@@ -785,6 +788,7 @@ func (b *RenderBuffer) InsertLine(y, n int, c *Cell) {
 // rectangle's horizontal bounds are affected. Lines are pushed out of the
 // rectangle bounds and lost. This follows terminal [ansi.IL] behavior.
 func (b *RenderBuffer) InsertLineArea(y, n int, c *Cell, area Rectangle) {
+	area = area.Intersect(b.Bounds())
 	b.insertLineArea(y, n, c, area, b.TouchLine)
 	for i := area.Min.Y; i < area.Max.Y; i++ {
 		b.TouchLine(area.Min.X, i, area.Max.X-area.Min.X)
@@ -805,6 +809,7 @@ func (b *RenderBuffer) DeleteLine(y, n int, c *Cell) {
 // new blank lines are created at the bottom. This follows terminal [ansi.DL]
 // behavior.
 func (b *RenderBuffer) DeleteLineArea(y, n int, c *Cell, area Rectangle) {
+	area = area.Intersect(b.Bounds())
 	b.deleteLineArea(y, n, c, area, b.TouchLine)
 	for i := area.Min.Y; i < area.Max.Y; i++ {
 		b.TouchLine(area.Min.X, i, area.Max.X-area.Min.X)
@@ -850,6 +855,7 @@ func (b *RenderBuffer) DeleteCellArea(x, y, n int, c *Cell, area Rectangle) {
 // screen there still shows whatever the last render left. It also touches the
 // blanks left by a wide cell that the new right edge cuts through.
 func (b *RenderBuffer) Resize(width, height int) {
+	width, height = max(width, 0), max(height, 0)
 	curWidth, curHeight := b.Width(), b.Height()
 	if width < curWidth {
 		for y := range min(curHeight, height) {

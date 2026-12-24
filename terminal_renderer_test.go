@@ -2389,3 +2389,17 @@ func TestRendererPainted(t *testing.T) {
 	out = frame("bcdefgy\nijKlmnop\nqrstuvwx")
 	painted(out, Rect(9, 0, 1, 3), true)
 }
+
+func TestRendererPrependStringZeroWidth(t *testing.T) {
+	var buf bytes.Buffer
+	r := NewTerminalRenderer(&buf, []string{"TERM=xterm-256color"})
+
+	// A zero-width buffer must not divide by zero.
+	r.PrependString(NewRenderBuffer(0, 5), "hello")
+	if err := r.Flush(); err != nil {
+		t.Fatalf("failed to flush renderer: %v", err)
+	}
+	if !strings.Contains(buf.String(), "hello") {
+		t.Errorf("expected output to contain 'hello', got: %q", buf.String())
+	}
+}
