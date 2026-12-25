@@ -111,7 +111,9 @@ func (h *Link) Equal(o *Link) bool {
 
 // IsZero returns whether the hyperlink is empty.
 func (h *Link) IsZero() bool {
-	return *h == Link{}
+	// Field by field: comparing to Link{} would call into the runtime for each
+	// string, on every cell a line is rendered or compared with.
+	return h.URL == "" && h.Params == ""
 }
 
 // These are the available text attributes that can be combined to create
@@ -277,12 +279,18 @@ func StyleDiff(from, to *Style) string {
 		return ansi.ResetStyle
 	}
 
+	var params [16]string // on the stack: a diff rarely has more
+
+	return styleDiff(params[:0], from, to).String()
+}
+
+// styleDiff appends to b the SGR parameters that turn from into to, two styles
+// that differ, to not being zero.
+func styleDiff(b ansi.Style, from, to *Style) ansi.Style {
 	// TODO: Optimize further by checking if a full reset is cheaper than
 	// calculating diffs. Often, it might be cheaper to reset everything and
 	// then set the desired styles rather than calculating diffs. Also more
 	// compatible with terminals that have buggy SGR implementations.
-
-	var b ansi.Style
 
 	if !colorEqual(from.Fg, to.Fg) {
 		b = b.ForegroundColor(to.Fg)
@@ -410,16 +418,37 @@ func StyleDiff(from, to *Style) string {
 		b = b.UnderlineStyle(to.Underline)
 	}
 
-	return b.String()
+	return b
+}
+
+// appendStyle appends the SGR sequence of the parameters p to b, the one
+// [ansi.Style.String] returns, without joining them first.
+func appendStyle(b []byte, p ansi.Style) []byte {
+	if len(p) == 0 {
+		return append(b, ansi.ResetStyle...)
+	}
+
+	b = append(b, "\x1b["...)
+	for i, s := range p {
+		if i > 0 {
+			b = append(b, ';')
+		}
+		b = append(b, s...)
+	}
+
+	return append(b, 'm')
 }
 
 func colorEqual(c, o color.Color) bool {
-	if c == nil && o == nil {
-		return true
+	if c == nil || o == nil { // inlined: most colors of a style are unset
+		return c == nil && o == nil
 	}
-	if c == nil || o == nil {
-		return false
-	}
+
+	return setColorEqual(c, o)
+}
+
+// setColorEqual is [colorEqual] for two colors that are set.
+func setColorEqual(c, o color.Color) bool {
 	if sameValue(c, o) {
 		return true
 	}
