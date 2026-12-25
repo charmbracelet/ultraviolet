@@ -82,12 +82,27 @@ func (l Line) set(x int, c *Cell) (lo, hi int) {
 // fill writes c across the columns [x0, x1), one cell width apart, and returns
 // the columns it changed. The range is empty, lo >= hi, when it changed none.
 func (l Line) fill(c *Cell, x0, x1 int) (lo, hi int) {
-	w := 1
-	if c != nil && c.Width > 1 {
-		w = c.Width
+	if c == nil || c.Width <= 1 {
+		x0, x1 = max(x0, 0), min(x1, len(l))
+		if x0 >= x1 {
+			return len(l), 0
+		}
+
+		// Only the wide cells across the ends outlast the fill, so nothing
+		// between them needs looking at.
+		lo, hi = l.cutEdges(x0, x1)
+		if c == nil {
+			c = &EmptyCell
+		}
+		l[x0] = *c
+		for n := x0 + 1; n < x1; n += n - x0 { // whole runs of cells at once
+			copy(l[n:x1], l[x0:n])
+		}
+		return lo, hi
 	}
+
 	lo, hi = len(l), 0
-	for x := x0; x < x1; x += w {
+	for x := x0; x < x1; x += c.Width {
 		if s, e := l.set(x, c); s < e {
 			lo, hi = min(lo, s), max(hi, e)
 		}
