@@ -3,7 +3,6 @@ package uv
 import (
 	"bytes"
 	"image"
-	"io"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
@@ -163,70 +162,92 @@ func (l Line) String() string {
 // Render renders the line to a string with all the required attributes and
 // styles.
 func (l Line) Render() string {
-	var buf strings.Builder
-	renderLine(&buf, l)
-	return buf.String()
+	var scratch [512]byte // on the stack: most lines fit
+
+	return string(appendLine(scratch[:0], l))
 }
 
-func renderLine(buf io.StringWriter, l Line) {
+// spaces is a run of blanks for appendLine to write pending ones from.
+const spaces = "                                                                "
+
+// appendSpaces appends n spaces to b.
+func appendSpaces(b []byte, n int) []byte {
+	for ; n > len(spaces); n -= len(spaces) {
+		b = append(b, spaces...)
+	}
+
+	return append(b, spaces[:n]...)
+}
+
+// appendLine appends the line rendered with its styles and links to b.
+func appendLine(b []byte, l Line) []byte {
 	var pen Style
 	var link Link
-	var pending bytes.Buffer
+	pending := 0          // blanks seen and not written yet
+	var params [16]string // for styleDiff, on the stack
 
-	for _, c := range l {
-		if c.IsZero() {
+	for i := range l {
+		c := &l[i] // not a copy: a cell is 112 bytes
+		if c.Content == "" && c.IsZero() {
 			continue
 		}
-		if c.Equal(&EmptyCell) {
+		if c.Content == " " && c.Width == 1 && c.Style.IsZero() && c.Link.IsZero() { // EmptyCell
 			if !pen.IsZero() {
-				_, _ = buf.WriteString(ansi.ResetStyle)
+				b = append(b, ansi.ResetStyle...)
 				pen = Style{}
 			}
 			if !link.IsZero() {
-				_, _ = buf.WriteString(ansi.ResetHyperlink())
+				b = append(b, ansi.ResetHyperlink()...)
 				link = Link{}
 			}
-			pending.WriteByte(' ')
+			pending++
 			continue
 		}
 
-		if pending.Len() > 0 {
-			_, _ = buf.WriteString(pending.String())
-			pending.Reset()
+		if pending > 0 {
+			b = appendSpaces(b, pending)
+			pending = 0
 		}
 
 		if c.Style.IsZero() && !pen.IsZero() {
-			_, _ = buf.WriteString(ansi.ResetStyle)
+			b = append(b, ansi.ResetStyle...)
 			pen = Style{}
 		}
 		if !c.Style.Equal(&pen) {
-			seq := c.Style.Diff(&pen)
-			_, _ = buf.WriteString(seq)
+			b = appendStyle(b, styleDiff(params[:0], &pen, &c.Style))
 			pen = c.Style
 		}
 
 		// Write the URL escape sequence
-		if c.Link != link && link.URL != "" {
-			_, _ = buf.WriteString(ansi.ResetHyperlink())
-			link = Link{}
-		}
-		if c.Link != link {
-			_, _ = buf.WriteString(ansi.SetHyperlink(c.Link.URL, c.Link.Params))
-			link = c.Link
+		if (!link.IsZero() || !c.Link.IsZero()) && c.Link != link {
+			if link.URL != "" {
+				b = append(b, ansi.ResetHyperlink()...)
+				link = Link{}
+			}
+			if c.Link != link {
+				b = append(b, ansi.SetHyperlink(c.Link.URL, c.Link.Params)...)
+				link = c.Link
+			}
 		}
 
-		_, _ = buf.WriteString(c.String())
+		if len(c.Content) == 1 { // most cells: a byte, without a call to copy it
+			b = append(b, c.Content[0])
+		} else {
+			b = append(b, c.Content...)
+		}
 	}
 
-	if pending.Len() > 0 {
-		_, _ = buf.WriteString(pending.String())
+	if pending > 0 {
+		b = appendSpaces(b, pending)
 	}
 	if link.URL != "" {
-		_, _ = buf.WriteString(ansi.ResetHyperlink())
+		b = append(b, ansi.ResetHyperlink()...)
 	}
 	if !pen.IsZero() {
-		_, _ = buf.WriteString(ansi.ResetStyle)
+		b = append(b, ansi.ResetStyle...)
 	}
+
+	return b
 }
 
 // Lines represents a slice of lines.
@@ -261,14 +282,20 @@ func (ls Lines) String() string {
 // Render renders the lines to a styled string with all the required attributes
 // and styles.
 func (ls Lines) Render() string {
-	var buf strings.Builder
+	n := len(ls)
+	for _, l := range ls {
+		n += len(l)
+	}
+	b := make([]byte, 0, n+n/2) // room for some styles
+
 	for i, l := range ls {
-		renderLine(&buf, l)
+		b = appendLine(b, l)
 		if i < len(ls)-1 {
-			_ = buf.WriteByte('\n')
+			b = append(b, '\n')
 		}
 	}
-	return buf.String()
+
+	return string(b)
 }
 
 // Buffer represents a cell buffer that contains the contents of a screen.
