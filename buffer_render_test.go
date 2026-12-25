@@ -51,3 +51,26 @@ func benchLine() Line {
 
 	return line
 }
+
+func TestLineRenderSequences(t *testing.T) {
+	link := Link{URL: "http://x"}
+	l := Line{
+		{Content: "a", Width: 1, Style: Style{Fg: ansi.Red}},
+		{Content: "b", Width: 1, Style: Style{Fg: ansi.Red, Attrs: AttrBold}},
+		EmptyCell,
+		{Content: "日", Width: 2, Link: link},
+		{},
+		{Content: "c", Width: 1, Style: Style{Bg: ansi.IndexedColor(200)}, Link: link},
+		{Content: "d", Width: 1},
+		EmptyCell,
+	}
+
+	// As rendered before lines were appended to a byte slice.
+	want := "\x1b[31ma\x1b[1mb\x1b[m \x1b]8;;http://x\a日\x1b[48;5;200mc\x1b[m\x1b]8;;\ad "
+	if got := l.Render(); got != want {
+		t.Errorf("Render() = %q, want %q", got, want)
+	}
+	if got := (Lines{l, l}).Render(); got != want+"\n"+want {
+		t.Errorf("Lines.Render() = %q, want the line twice", got)
+	}
+}
