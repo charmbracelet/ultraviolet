@@ -2,10 +2,12 @@ package uv
 
 import (
 	"image/color"
+	"math/rand/v2"
 	"reflect"
 	"testing"
 
 	"github.com/charmbracelet/colorprofile"
+	"github.com/charmbracelet/x/ansi"
 )
 
 func TestConvertStyle(t *testing.T) {
@@ -743,6 +745,60 @@ func TestStyleDiff(t *testing.T) {
 			got := StyleDiff(tt.from, tt.to)
 			if got != tt.want {
 				t.Errorf("StyleDiff() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestStyleDiffRoundTrip checks that a diff read back brings one style to the
+// other, whatever they are.
+func TestStyleDiffRoundTrip(t *testing.T) {
+	colors := []color.Color{nil, nil, ansi.Red, ansi.BrightBlue, ansi.IndexedColor(7), ansi.IndexedColor(213), color.RGBA{R: 1, G: 20, B: 255, A: 255}}
+	rnd := rand.New(rand.NewPCG(1, 2))
+	style := func() Style {
+		underlineColor := colors[rnd.IntN(len(colors))]
+		if basic, ok := underlineColor.(ansi.BasicColor); ok { // written as the indexed color it is
+			underlineColor = ansi.IndexedColor(basic)
+		}
+		return Style{
+			Fg:             colors[rnd.IntN(len(colors))],
+			Bg:             colors[rnd.IntN(len(colors))],
+			UnderlineColor: underlineColor,
+			Underline:      Underline(rnd.IntN(6)),               //nolint:gosec
+			Attrs:          uint8(rnd.IntN(256) & rnd.IntN(256)), //nolint:gosec
+		}
+	}
+
+	for range 5000 {
+		from, to := style(), style()
+		diff := StyleDiff(&from, &to)
+
+		got := from
+		p := ansi.NewParser()
+		p.SetHandler(ansi.Handler{HandleCsi: func(_ ansi.Cmd, params ansi.Params) { ReadStyle(params, &got) }})
+		p.Parse([]byte(diff))
+
+		if !got.Equal(&to) {
+			t.Fatalf("%+v to %+v: %q gives %+v", from, to, diff, got)
+		}
+	}
+}
+
+func BenchmarkStyleDiff(b *testing.B) {
+	plain := Style{}
+	keyword := Style{Fg: color.RGBA{R: 198, G: 120, B: 221, A: 255}, Attrs: AttrBold}
+	text := Style{Fg: color.RGBA{R: 171, G: 178, B: 191, A: 255}, Bg: ansi.IndexedColor(236)}
+	for _, bm := range []struct {
+		name     string
+		from, to Style
+	}{
+		{"set", plain, keyword},
+		{"change", keyword, text},
+	} {
+		b.Run(bm.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				StyleDiff(&bm.from, &bm.to)
 			}
 		})
 	}

@@ -277,140 +277,180 @@ func StyleDiff(from, to *Style) string {
 		return ansi.ResetStyle
 	}
 
+	var tmp [128]byte
+	return string(to.AppendDiff(tmp[:0], from))
+}
+
+// AppendDiff appends to dst the sequence [Style.Diff] returns, none when the
+// styles are equal.
+func (s *Style) AppendDiff(dst []byte, from *Style) []byte {
+	if s.Equal(from) {
+		return dst
+	}
+	if s.IsZero() {
+		// Resetting all styles is cheaper than calculating diffs.
+		// "\x1b[m" is 3 bytes vs potentially much longer sequences.
+		return append(dst, ansi.ResetStyle...)
+	}
+
 	// TODO: Optimize further by checking if a full reset is cheaper than
 	// calculating diffs. Often, it might be cheaper to reset everything and
 	// then set the desired styles rather than calculating diffs. Also more
 	// compatible with terminals that have buggy SGR implementations.
 
-	var b ansi.Style
+	// Each attribute goes in with a ";" after it, the last of which becomes
+	// the "m".
+	dst = append(dst, "\x1b["...)
+	start := len(dst)
 
-	if !colorEqual(from.Fg, to.Fg) {
-		b = b.ForegroundColor(to.Fg)
+	if !colorEqual(from.Fg, s.Fg) {
+		dst = appendColor(dst, s.Fg, '3')
 	}
-
-	if !colorEqual(from.Bg, to.Bg) {
-		b = b.BackgroundColor(to.Bg)
+	if !colorEqual(from.Bg, s.Bg) {
+		dst = appendColor(dst, s.Bg, '4')
 	}
-
-	if !colorEqual(from.UnderlineColor, to.UnderlineColor) {
+	if !colorEqual(from.UnderlineColor, s.UnderlineColor) {
 		// TODO: Investigate this. For backward compatibility, we might want to
 		// set this at the end instead. Because on terminals that don't support
 		// underline color, this might mess up some other attributes if set in
 		// the middle.
-		b = b.UnderlineColor(to.UnderlineColor)
+		dst = appendColor(dst, s.UnderlineColor, '5')
 	}
 
-	fromBold := from.Attrs&AttrBold != 0
-	fromFaint := from.Attrs&AttrFaint != 0
-	fromItalic := from.Attrs&AttrItalic != 0
-	fromUnderline := from.Underline != UnderlineStyleNone
-	fromBlink := from.Attrs&AttrBlink != 0
-	fromRapidBlink := from.Attrs&AttrRapidBlink != 0
-	fromReverse := from.Attrs&AttrReverse != 0
-	fromConceal := from.Attrs&AttrConceal != 0
-	fromStrikethrough := from.Attrs&AttrStrikethrough != 0
-	toBold := to.Attrs&AttrBold != 0
-	toFaint := to.Attrs&AttrFaint != 0
-	toItalic := to.Attrs&AttrItalic != 0
-	toUnderline := to.Underline != UnderlineStyleNone
-	toBlink := to.Attrs&AttrBlink != 0
-	toRapidBlink := to.Attrs&AttrRapidBlink != 0
-	toReverse := to.Attrs&AttrReverse != 0
-	toConceal := to.Attrs&AttrConceal != 0
-	toStrikethrough := to.Attrs&AttrStrikethrough != 0
+	if from.Attrs != s.Attrs || from.Underline != s.Underline {
+		dst = s.appendAttrs(dst, from)
+	}
+
+	if len(dst) == start { // an underline style without a code
+		return append(dst, 'm')
+	}
+	dst[len(dst)-1] = 'm'
+	return dst
+}
+
+// appendAttrs appends the attributes that differ from those of another style,
+// each with a ";" after it.
+func (s *Style) appendAttrs(dst []byte, from *Style) []byte {
+	set, unset := s.Attrs&^from.Attrs, from.Attrs&^s.Attrs
 
 	// We perform the resets first since they are single attributes and
-	// shouldn't interfere with others being set.
-
-	boldChanged := fromBold != toBold
-	faintChanged := fromFaint != toFaint
-	if boldChanged || faintChanged {
-		if fromBold && !toBold || fromFaint && !toFaint {
-			b = b.Normal()
-			boldChanged = true
-			faintChanged = true
-		}
+	// shouldn't interfere with others being set. Bold and faint share theirs,
+	// as the two blinks do, so the one that stays is set again.
+	if unset&(AttrBold|AttrFaint) != 0 {
+		dst = append(dst, "22;"...)
+		set |= s.Attrs & (AttrBold | AttrFaint)
+	}
+	if unset&AttrItalic != 0 {
+		dst = append(dst, "23;"...)
+	}
+	if from.Underline != s.Underline && s.Underline == UnderlineNone {
+		dst = append(dst, "24;"...)
+	}
+	if unset&(AttrBlink|AttrRapidBlink) != 0 {
+		dst = append(dst, "25;"...)
+		set |= s.Attrs & (AttrBlink | AttrRapidBlink)
+	}
+	if unset&AttrReverse != 0 {
+		dst = append(dst, "27;"...)
+	}
+	if unset&AttrConceal != 0 {
+		dst = append(dst, "28;"...)
+	}
+	if unset&AttrStrikethrough != 0 {
+		dst = append(dst, "29;"...)
 	}
 
-	italicChanged := fromItalic != toItalic
-	if italicChanged && !toItalic {
-		b = b.Italic(false)
+	if set&AttrBold != 0 {
+		dst = append(dst, "1;"...)
 	}
-
-	underlineChanged := fromUnderline != toUnderline || from.Underline != to.Underline
-	if underlineChanged && !toUnderline {
-		b = b.Underline(false)
+	if set&AttrFaint != 0 {
+		dst = append(dst, "2;"...)
 	}
-
-	blinkChanged := fromBlink != toBlink
-	rapidBlinkChanged := fromRapidBlink != toRapidBlink
-	if blinkChanged || rapidBlinkChanged {
-		if fromBlink && !toBlink || fromRapidBlink && !toRapidBlink {
-			b = b.Blink(false)
-			blinkChanged = true
-			rapidBlinkChanged = true
-		}
+	if set&AttrItalic != 0 {
+		dst = append(dst, "3;"...)
 	}
-
-	reverseChanged := fromReverse != toReverse
-	if reverseChanged && !toReverse {
-		b = b.Reverse(false)
-	}
-
-	concealChanged := fromConceal != toConceal
-	if concealChanged && !toConceal {
-		b = b.Conceal(false)
-	}
-
-	strikethroughChanged := fromStrikethrough != toStrikethrough
-	if strikethroughChanged && !toStrikethrough {
-		b = b.Strikethrough(false)
-	}
-
-	if boldChanged && toBold {
-		b = b.Bold()
-	}
-
-	if faintChanged && toFaint {
-		b = b.Faint()
-	}
-
-	if italicChanged && toItalic {
-		b = b.Italic(true)
-	}
-
-	if underlineChanged && toUnderline && to.Underline == UnderlineStyleSingle {
+	if from.Underline != s.Underline && s.Underline == UnderlineSingle {
 		// We only handle single underline here since others require more
 		// specific handling at the end.
-		b = b.Underline(true)
+		dst = append(dst, "4;"...)
 	}
-
-	if blinkChanged && toBlink {
-		b = b.Blink(true)
+	if set&AttrBlink != 0 {
+		dst = append(dst, "5;"...)
 	}
-
-	if rapidBlinkChanged && toRapidBlink {
-		b = b.RapidBlink(true)
+	if set&AttrRapidBlink != 0 {
+		dst = append(dst, "6;"...)
 	}
-
-	if reverseChanged && toReverse {
-		b = b.Reverse(true)
+	if set&AttrReverse != 0 {
+		dst = append(dst, "7;"...)
 	}
-
-	if concealChanged && toConceal {
-		b = b.Conceal(true)
+	if set&AttrConceal != 0 {
+		dst = append(dst, "8;"...)
 	}
-
-	if strikethroughChanged && toStrikethrough {
-		b = b.Strikethrough(true)
+	if set&AttrStrikethrough != 0 {
+		dst = append(dst, "9;"...)
 	}
 
 	// Handle special underline styles.
-	if underlineChanged && toUnderline && to.Underline > UnderlineStyleSingle {
-		b = b.UnderlineStyle(to.Underline)
+	if from.Underline != s.Underline && s.Underline > UnderlineSingle && s.Underline <= UnderlineDashed {
+		dst = append(dst, '4', ':', '0'+s.Underline, ';')
 	}
+	return dst
+}
 
-	return b.String()
+// appendColor appends the attribute that sets a color, with a ";" after it.
+// The kind is the first digit of its code: '3' the foreground, '4' the
+// background, '5' the underline.
+func appendColor(dst []byte, c color.Color, kind byte) []byte {
+	switch c := c.(type) {
+	case nil:
+		return append(dst, kind, '9', ';')
+	case ansi.BasicColor:
+		switch {
+		case kind == '5': // underlines have no codes for the basic colors
+			return appendIndexed(dst, byte(c), kind)
+		case c > ansi.BrightWhite:
+			return append(dst, kind, '9', ';')
+		case c < ansi.BrightBlack:
+			return append(dst, kind, '0'+byte(c), ';')
+		case kind == '3':
+			return append(dst, '9', '0'+byte(c-ansi.BrightBlack), ';')
+		default:
+			return append(dst, '1', '0', '0'+byte(c-ansi.BrightBlack), ';')
+		}
+	case ansi.IndexedColor:
+		return appendIndexed(dst, byte(c), kind)
+	default:
+		r, g, b, _ := c.RGBA()
+		dst = append(dst, kind, '8', ';', '2', ';')
+		dst = append(appendUint8(dst, channel(r)), ';')
+		dst = append(appendUint8(dst, channel(g)), ';')
+		return append(appendUint8(dst, channel(b)), ';')
+	}
+}
+
+// channel is a color channel of [color.Color.RGBA] in 8 bits, as ansi writes it.
+func channel(x uint32) uint8 {
+	if x > 0xff {
+		x >>= 8
+	}
+	return uint8(x) //nolint:gosec
+}
+
+// appendIndexed appends the attribute for one of the 256 indexed colors.
+func appendIndexed(dst []byte, c, kind byte) []byte {
+	dst = append(dst, kind, '8', ';', '5', ';')
+	return append(appendUint8(dst, c), ';')
+}
+
+// appendUint8 appends n in decimal.
+func appendUint8(dst []byte, n uint8) []byte {
+	if n >= 100 {
+		dst = append(dst, '0'+n/100)
+	}
+	if n >= 10 {
+		dst = append(dst, '0'+n/10%10)
+	}
+	return append(dst, '0'+n%10)
 }
 
 func colorEqual(c, o color.Color) bool {
