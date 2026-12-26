@@ -1,11 +1,13 @@
 package uv
 
 import (
+	"bytes"
 	"image/color"
 	"reflect"
 	"testing"
 
 	"github.com/charmbracelet/colorprofile"
+	"github.com/charmbracelet/x/ansi"
 )
 
 func TestConvertStyle(t *testing.T) {
@@ -745,5 +747,58 @@ func TestStyleDiff(t *testing.T) {
 				t.Errorf("StyleDiff() = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+// A theme sets the palette, so a palette color has to be written over another
+// color even where both are the same RGB value by default.
+func TestColorEqualPalette(t *testing.T) {
+	white := color.RGBA{R: 255, G: 255, B: 255, A: 255}
+	for _, tc := range []struct {
+		a, b color.Color
+		want bool
+	}{
+		{ansi.BrightWhite, white, false},
+		{ansi.BrightWhite, ansi.IndexedColor(231), false},
+		{ansi.BrightWhite, ansi.IndexedColor(15), true},
+		{ansi.IndexedColor(231), white, false},
+		{ansi.IndexedColor(231), ansi.IndexedColor(231), true},
+		{ansi.Red, ansi.BrightRed, false},
+		{ansi.Black, nil, false},
+		{color.White, white, true},
+	} {
+		if got := colorEqual(tc.a, tc.b); got != tc.want {
+			t.Errorf("colorEqual(%#v, %#v) = %v, want %v", tc.a, tc.b, got, tc.want)
+		}
+		if got := colorEqual(tc.b, tc.a); got != tc.want {
+			t.Errorf("colorEqual(%#v, %#v) = %v, want %v", tc.b, tc.a, got, tc.want)
+		}
+	}
+}
+
+func TestRenderPaletteColorOverSameRGB(t *testing.T) {
+	var out bytes.Buffer
+	r := NewTerminalRenderer(&out, []string{"TERM=xterm-256color"})
+	r.SetColorProfile(colorprofile.TrueColor)
+	r.Resize(1, 1)
+
+	buf := NewRenderBuffer(1, 1)
+	for _, tc := range []struct {
+		fg   color.Color
+		want string
+	}{
+		{ansi.BrightWhite, "\x1b[97mx"},
+		{color.RGBA{R: 255, G: 255, B: 255, A: 255}, "\x1b[38;2;255;255;255mx"},
+		{ansi.IndexedColor(231), "\x1b[38;5;231mx"},
+	} {
+		buf.SetCell(0, 0, &Cell{Content: "x", Width: 1, Style: Style{Fg: tc.fg}})
+		r.Render(buf)
+		if err := r.Flush(); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Contains(out.Bytes(), []byte(tc.want)) {
+			t.Errorf("render of %#v wrote %q, want %q in it", tc.fg, out.String(), tc.want)
+		}
+		out.Reset()
 	}
 }
