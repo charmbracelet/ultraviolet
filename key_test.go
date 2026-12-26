@@ -645,6 +645,19 @@ func TestParseSequence(t *testing.T) {
 			[]byte("\x1b[127;4u"),
 			[]Event{KeyPressEvent{Mod: ModShift | ModAlt, Code: KeyBackspace}},
 		},
+		// Kitty BS (8) decodes as ctrl+h, distinct from DEL (127, backspace).
+		seqTest{
+			[]byte("\x1b[8u"),
+			[]Event{KeyPressEvent{Mod: ModCtrl, Code: 'h'}},
+		},
+		seqTest{
+			[]byte("\x1b[8;1:3u"),
+			[]Event{KeyReleaseEvent{Mod: ModCtrl, Code: 'h'}},
+		},
+		seqTest{
+			[]byte("\x1b[127u"),
+			[]Event{KeyPressEvent{Code: KeyBackspace}},
+		},
 		seqTest{
 			[]byte("\x1b[57358;4u"),
 			[]Event{KeyPressEvent{Mod: ModShift | ModAlt, Code: KeyCapsLock}},

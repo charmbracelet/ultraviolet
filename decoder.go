@@ -1202,7 +1202,10 @@ func parseXTermModifyOtherKeys(params ansi.Params) Event {
 
 // Kitty Clipboard Control Sequences.
 var kittyKeyMap = map[int]Key{
-	ansi.BS:  {Code: KeyBackspace},
+	// In the Kitty keyboard protocol, the BACKSPACE key is encoded as DEL
+	// (127), not BS (8). Codepoint 8 is BS, a C0 control, and decodes to
+	// ctrl+h just like legacy 0x08 input.
+	ansi.BS:  {Code: 'h', Mod: ModCtrl},
 	ansi.HT:  {Code: KeyTab},
 	ansi.CR:  {Code: KeyEnter},
 	ansi.ESC: {Code: KeyEscape},
