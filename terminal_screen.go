@@ -246,13 +246,6 @@ func (s *TerminalScreen) Render() {
 		}
 	}
 	s.rend.Render(s.rbuf)
-	_ = s.rend.Flush()
-}
-
-// Flush writes any pending output to the underlying writer.
-func (s *TerminalScreen) Flush() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.cursor != nil && !s.cursor.Hidden && s.cursor.X >= 0 && s.cursor.Y >= 0 {
 		s.rend.MoveTo(s.cursor.X, s.cursor.Y)
 	} else if !s.altScreen {
@@ -268,6 +261,12 @@ func (s *TerminalScreen) Flush() error {
 		}
 	}
 
+	_ = s.rend.Flush()
+}
+
+func (s *TerminalScreen) Flush() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	var buf bytes.Buffer
 	buf.Grow(s.buf.Len())
 
@@ -710,6 +709,8 @@ func (s *TerminalScreen) Reset() {
 	//
 	// Note that both [TerminalScreen.rend] writes to [TerminalScreen.buf].
 	s.rend.MoveTo(0, s.win.Height()-1)
+
+	_ = s.rend.Flush()
 }
 
 // Restore restores the terminal screen to its previous state, applying any
