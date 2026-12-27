@@ -517,7 +517,11 @@ func (p *EventDecoder) parseCsi(b []byte) (int, Event) {
 		if paramsLen == 0 {
 			return i, UnknownCsiEvent(b[:i])
 		}
-		return i, parseKittyKeyboard(pa)
+		ev := parseKittyKeyboard(pa)
+		if ev == nil {
+			return i, UnknownCsiEvent(b[:i])
+		}
+		return i, ev
 	case '_':
 		// Win32 Input Mode
 		if paramsLen != 6 {
@@ -1346,6 +1350,9 @@ const (
 	kittyMeta
 	kittyCapsLock
 	kittyNumLock
+
+	// Modifiers are encoded as 1 plus an 8-bit bitmask.
+	maxKittyModifier = kittyNumLock << 1
 )
 
 func fromKittyMod(mod int) KeyMod {
@@ -1444,6 +1451,9 @@ func parseKittyKeyboard(params ansi.Params) (Event Event) {
 			switch sudIdx {
 			case 0:
 				mod := p.Param(1)
+				if mod > maxKittyModifier {
+					return nil
+				}
 				if mod > 1 {
 					key.Mod = fromKittyMod(mod - 1)
 					if key.Mod > ModShift {
