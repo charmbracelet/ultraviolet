@@ -439,6 +439,9 @@ func appendStyle(b []byte, p ansi.Style) []byte {
 	return append(b, 'm')
 }
 
+// colorEqual reports whether a terminal shows c and o as the same color. The
+// terminal draws a palette color from the user's theme, so one equals only the
+// same palette entry, never the RGB value it has by default.
 func colorEqual(c, o color.Color) bool {
 	if c == nil || o == nil { // inlined: most colors of a style are unset
 		return c == nil && o == nil
@@ -449,29 +452,28 @@ func colorEqual(c, o color.Color) bool {
 
 // setColorEqual is [colorEqual] for two colors that are set.
 func setColorEqual(c, o color.Color) bool {
-	if sameValue(c, o) {
-		return true
+	if ci, oi := paletteIndex(c), paletteIndex(o); ci >= 0 || oi >= 0 {
+		return ci == oi
+	}
+	if c, ok := c.(color.RGBA); ok { // most colors are, and need no RGBA call
+		if o, ok := o.(color.RGBA); ok {
+			return c == o
+		}
 	}
 	cr, cg, cb, ca := c.RGBA()
 	or, og, ob, oa := o.RGBA()
 	return cr == or && cg == og && cb == ob && ca == oa
 }
 
-// sameValue reports c and o as one value of a color type the SGR parser
-// makes, which needs neither RGBA call; any other pair is for RGBA to decide.
-func sameValue(c, o color.Color) bool {
+// paletteIndex returns the palette entry c selects, or -1 for any other color.
+func paletteIndex(c color.Color) int {
 	switch c := c.(type) {
 	case ansi.BasicColor:
-		o, ok := o.(ansi.BasicColor)
-		return ok && c == o
+		return int(c)
 	case ansi.IndexedColor:
-		o, ok := o.(ansi.IndexedColor)
-		return ok && c == o
-	case color.RGBA:
-		o, ok := o.(color.RGBA)
-		return ok && c == o
+		return int(c)
 	}
-	return false
+	return -1
 }
 
 // IsZero returns true if the style is empty.
