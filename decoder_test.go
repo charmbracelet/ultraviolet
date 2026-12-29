@@ -2,6 +2,7 @@ package uv
 
 import (
 	"image/color"
+	"reflect"
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
@@ -580,6 +581,89 @@ func TestParseControl(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestDecodeBackspace tests that Kitty CSI u codepoint 8 (BS) is decoded
+// distinctly from codepoint 127 (DEL / [KeyBackspace]), matching the legacy
+// 0x08 and 0x7F encodings.
+//
+// See https://github.com/charmbracelet/ultraviolet/issues/257.
+func TestDecodeBackspace(t *testing.T) {
+	tests := []struct {
+		name      string
+		input     string
+		legacy    LegacyKeyEncoding
+		wantEvent Event
+	}{
+		{
+			name:      "kitty BS",
+			input:     "\x1b[8u",
+			wantEvent: KeyPressEvent{Code: 'h', Mod: ModCtrl},
+		},
+		{
+			name:      "kitty DEL",
+			input:     "\x1b[127u",
+			wantEvent: KeyPressEvent{Code: KeyBackspace},
+		},
+		{
+			name:      "kitty BS with ctrl modifier",
+			input:     "\x1b[8;5u",
+			wantEvent: KeyPressEvent{Code: 'h', Mod: ModCtrl},
+		},
+		{
+			name:      "kitty BS repeat",
+			input:     "\x1b[8;1:2u",
+			wantEvent: KeyPressEvent{Code: 'h', Mod: ModCtrl, IsRepeat: true},
+		},
+		{
+			name:      "kitty BS release",
+			input:     "\x1b[8;1:3u",
+			wantEvent: KeyReleaseEvent{Code: 'h', Mod: ModCtrl},
+		},
+		{
+			name:      "kitty DEL with modifiers",
+			input:     "\x1b[127;4u",
+			wantEvent: KeyPressEvent{Code: KeyBackspace, Mod: ModShift | ModAlt},
+		},
+		{
+			name:      "legacy BS",
+			input:     "\x08",
+			wantEvent: KeyPressEvent{Code: 'h', Mod: ModCtrl},
+		},
+		{
+			name:      "legacy DEL",
+			input:     "\x7f",
+			wantEvent: KeyPressEvent{Code: KeyBackspace},
+		},
+		{
+			name:      "legacy DEL with Backspace flag",
+			input:     "\x7f",
+			legacy:    LegacyKeyEncoding(0).Backspace(true),
+			wantEvent: KeyPressEvent{Code: KeyDelete},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := EventDecoder{Legacy: tt.legacy}
+			n, event := p.Decode([]byte(tt.input))
+			if n != len(tt.input) {
+				t.Errorf("Decode(%q) consumed %d bytes, want %d", tt.input, n, len(tt.input))
+			}
+			if !reflect.DeepEqual(event, tt.wantEvent) {
+				t.Errorf("Decode(%q) = %#v, want %#v", tt.input, event, tt.wantEvent)
+			}
+		})
+	}
+
+	t.Run("kitty BS differs from DEL", func(t *testing.T) {
+		var p EventDecoder
+		_, bs := p.Decode([]byte("\x1b[8u"))
+		_, del := p.Decode([]byte("\x1b[127u"))
+		if reflect.DeepEqual(bs, del) {
+			t.Errorf("Decode(CSI 8u) and Decode(CSI 127u) both returned %#v, want distinct events", bs)
+		}
+	})
 }
 
 // TestWin32Functions tests Win32-related functions
