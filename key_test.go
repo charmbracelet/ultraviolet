@@ -2808,3 +2808,20 @@ func TestReadInputSplitTerminator(t *testing.T) {
 		}
 	}
 }
+
+// An alt key that starts a string sequence, and the escape key after it, are
+// two key presses and not a sequence that is cut off.
+func TestReadInputAltKeyThenEscape(t *testing.T) {
+	esc := KeyPressEvent{Code: KeyEscape}
+	for in, want := range map[string][]Event{
+		"\x1b]\x1b":  {KeyPressEvent{Code: ']', Mod: ModAlt}, esc},
+		"\x1b]q\x1b": {KeyPressEvent{Code: ']', Mod: ModAlt}, KeyPressEvent{Code: 'q', Text: "q"}, esc},
+		"\x1b_\x1b":  {KeyPressEvent{Code: '_', Mod: ModAlt}, esc},
+		"\x1b^\x1b":  {KeyPressEvent{Code: '^', Mod: ModAlt}, esc},
+		"\x1bX\x1b":  {KeyPressEvent{Code: 'x', Mod: ModShift | ModAlt}, esc},
+	} {
+		if got := testReadInputs(t, strings.NewReader(in)); !reflect.DeepEqual(got, want) {
+			t.Errorf("%q:\n got %#v\nwant %#v", in, got, want)
+		}
+	}
+}
