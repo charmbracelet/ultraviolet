@@ -116,6 +116,15 @@ func NewTerminalReader(r io.Reader, termType string) *TerminalReader {
 // readBufSize is the size of the read buffer used to read input events at a time.
 const readBufSize = 4096
 
+func sendInputBatch(ctx context.Context, readc chan<- []byte, data []byte) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case readc <- bytes.Clone(data):
+		return true
+	}
+}
+
 // sendBytes reads data from the reader and sends it to the provided channel.
 // It stops when an error occurs or when the context is closed.
 func (d *TerminalReader) sendBytes(ctx context.Context, readc chan []byte) error {
@@ -141,6 +150,7 @@ func (d *TerminalReader) StreamEvents(ctx context.Context, eventc chan<- Event) 
 	errc := make(chan error, 1)
 	readc := make(chan []byte)
 	timeout := time.NewTimer(d.EscTimeout)
+	defer timeout.Stop()
 	ttimeout := time.Now().Add(d.EscTimeout)
 
 	var wg sync.WaitGroup
@@ -161,11 +171,11 @@ func (d *TerminalReader) StreamEvents(ctx context.Context, eventc chan<- Event) 
 	for {
 		select {
 		case <-ctx.Done():
-			d.sendEvents(eventc, buf.Bytes(), true)
+			d.sendEvents(ctx, eventc, buf.Bytes(), true)
 			wg.Wait()
 			return nil
 		case err := <-errc:
-			d.sendEvents(eventc, buf.Bytes(), true)
+			d.sendEvents(ctx, eventc, buf.Bytes(), true)
 			wg.Wait()
 			return err // return the first error encountered
 		case <-timeout.C:
@@ -174,16 +184,17 @@ func (d *TerminalReader) StreamEvents(ctx context.Context, eventc chan<- Event) 
 			// Timeout reached process the buffer including any incomplete sequences.
 			var n int // n is the number of bytes processed
 			timedout := time.Now().After(ttimeout)
-			if buf.Len() > 0 && timedout {
+			if buf.Len() > 0 && timedout && !d.eventScanner.waitsForReply(buf.Bytes()) {
 				d.logf("timeout expired, processing buffer")
-				n = d.sendEvents(eventc, buf.Bytes(), true)
+				n = d.sendEvents(ctx, eventc, buf.Bytes(), true)
+				if n == 0 {
+					// Wait for more input before retrying an incomplete UTF-8 rune.
+					continue
+				}
 			}
 
 			if n > 0 {
 				buf.Next(n)
-			} else if timedout {
-				// Wait for more input before retrying an incomplete UTF-8 rune.
-				continue
 			}
 
 			if buf.Len() > 0 {
@@ -203,7 +214,7 @@ func (d *TerminalReader) StreamEvents(ctx context.Context, eventc chan<- Event) 
 			d.logf("input: %q", read)
 			buf.Write(read)
 			ttimeout = time.Now().Add(d.EscTimeout)
-			n := d.sendEvents(eventc, buf.Bytes(), false)
+			n := d.sendEvents(ctx, eventc, buf.Bytes(), false)
 			if !timeout.Stop() {
 				// drain the channel if it was already running
 				select {
@@ -225,16 +236,50 @@ func (d *TerminalReader) StreamEvents(ctx context.Context, eventc chan<- Event) 
 	}
 }
 
+// waitsForReply reports whether buf is a partial reply whose rest can still
+// come, so the escape timeout should not flush it. New input does not extend
+// the wait.
+func (d *eventScanner) waitsForReply(buf []byte) bool {
+	if !isPartialPrivateCSI(buf) {
+		return false
+	}
+	if d.partialSince.IsZero() {
+		d.partialSince = time.Now()
+	}
+	return time.Since(d.partialSince) < partialReplyTimeout
+}
+
+// isPartialPrivateCSI reports whether b is a CSI sequence with a private marker,
+// such as a mode report or an SGR mouse event, that is missing its final byte.
+// No key press starts like this, so there is no ambiguity for the escape
+// timeout to resolve, and flushing it would turn the rest into typed keys.
+func isPartialPrivateCSI(b []byte) bool {
+	if len(b) < 3 || b[0] != ansi.ESC || b[1] != '[' || b[2] < '<' || b[2] > '?' {
+		return false
+	}
+	for _, c := range b[3:] {
+		// Parameter and intermediate bytes.
+		if c < 0x20 || c > 0x3F {
+			return false
+		}
+	}
+	return true
+}
+
 // SetLogger sets the logger to use for debugging. If nil, no logging will be
 // performed.
 func (d *TerminalReader) SetLogger(logger Logger) {
 	d.logger = logger
 }
 
-func (d *TerminalReader) sendEvents(eventc chan<- Event, buf []byte, expired bool) int {
+func (d *TerminalReader) sendEvents(ctx context.Context, eventc chan<- Event, buf []byte, expired bool) int {
 	n, events := d.eventScanner.scanEvents(buf, expired)
 	for _, event := range events {
-		eventc <- event
+		select {
+		case eventc <- event:
+		case <-ctx.Done():
+			return n
+		}
 	}
 	return n
 }
@@ -250,7 +295,15 @@ type eventScanner struct {
 	table       map[string]Key
 	lookup      bool
 	logger      Logger
+
+	// partialSince is when the scanner started to wait for the rest of a
+	// partial reply, see [isPartialPrivateCSI].
+	partialSince time.Time
 }
+
+// partialReplyTimeout is how long the scanner waits for the rest of a reply. A
+// reply that never completes would take in what is typed after it.
+const partialReplyTimeout = time.Second
 
 // newEventScanner creates a new event scanner.
 func newEventScanner() *eventScanner {
@@ -270,6 +323,10 @@ func (d *eventScanner) logf(format string, v ...interface{}) {
 func (d *eventScanner) scanEvents(buf []byte, expired bool) (total int, events []Event) {
 	if len(buf) == 0 {
 		return 0, nil
+	}
+
+	if expired || !isPartialPrivateCSI(buf) {
+		d.partialSince = time.Time{}
 	}
 
 	var dn int
@@ -320,7 +377,7 @@ func (d *eventScanner) scanEvents(buf []byte, expired bool) (total int, events [
 							d.paste = append(d.paste, seq...)
 						}
 					}
-				case UnknownEvent:
+				case UnknownEvent, incompleteEvent:
 					// A paste can split a UTF-8 rune across reads separated
 					// by more than EscTimeout. Keep the prefix for the next read.
 					if !expired || !utf8.FullRune(buf) {
@@ -339,6 +396,13 @@ func (d *eventScanner) scanEvents(buf []byte, expired bool) (total int, events [
 		switch event.(type) {
 		case ignoredEvent:
 			// ignore this event
+			event = nil
+		case incompleteEvent:
+			// Wait for the rest of the sequence, unless the escape timeout
+			// has passed without it, when it counts as cancelled.
+			if !expired {
+				return total, events
+			}
 			event = nil
 		case UnknownEvent:
 			isUnknown = true

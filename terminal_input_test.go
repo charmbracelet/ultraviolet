@@ -1,10 +1,26 @@
 package uv
 
 import (
+	"bytes"
 	"fmt"
 	"testing"
 	"time"
 )
+
+func TestSendInputBatchKeepsUnreadBytes(t *testing.T) {
+	readc := make(chan []byte, 1)
+	var buf bytes.Buffer
+	buf.WriteString("first")
+	if !sendInputBatch(t.Context(), readc, buf.Bytes()) {
+		t.Fatal("failed to send input batch")
+	}
+	data := <-readc
+	buf.Reset()
+	buf.WriteString("other")
+	if got := string(data); got != "first" {
+		t.Fatalf("received %q, want %q", got, "first")
+	}
+}
 
 // TestInputLoopDoesNotReuseTheReadBuffer is the regression test for #176. the
 // input loop handed the event loop a slice of its own read buffer, and its
@@ -35,6 +51,24 @@ func TestInputLoopDoesNotReuseTheReadBuffer(t *testing.T) {
 			t.Fatalf("round %d: replies arrived as %s, want [uv.ModeReportEvent uv.KittyGraphicsEvent]",
 				i, typesOf(got))
 		}
+	}
+}
+
+// A reply that arrives in two pieces, with a pause longer than the event
+// timeout between them, comes out of the input loop whole.
+func TestInputLoopWaitsForTheRestOfAReply(t *testing.T) {
+	con := newPipeConsole()
+	tm := NewTerminal(con, nil)
+	if err := tm.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer stopAfterInputEnds(t, tm, con)
+
+	con.send("\x1b[?20")
+	time.Sleep(2 * DefaultEventTimeout)
+	con.send("26;1$y")
+	if got := nextReplies(tm, 1); len(got) != 1 || !isModeReport(got[0]) {
+		t.Errorf("reply arrived as %s, want [uv.ModeReportEvent]", typesOf(got))
 	}
 }
 
