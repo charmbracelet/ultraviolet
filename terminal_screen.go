@@ -222,7 +222,7 @@ func (s *TerminalScreen) Display(d Drawable) error {
 	return s.Flush()
 }
 
-// Render renders changes that transform the screen from its current state to
+// Render renders changes that transform the screen and cursor from its current state to
 // the state represented by the [TerminalScreen].
 //
 // The changes can be committed to the underlying writer by calling the
@@ -246,13 +246,6 @@ func (s *TerminalScreen) Render() {
 		}
 	}
 	s.rend.Render(s.rbuf)
-	_ = s.rend.Flush()
-}
-
-// Flush writes any pending output to the underlying writer.
-func (s *TerminalScreen) Flush() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.cursor != nil && !s.cursor.Hidden && s.cursor.X >= 0 && s.cursor.Y >= 0 {
 		s.rend.MoveTo(s.cursor.X, s.cursor.Y)
 	} else if !s.altScreen {
@@ -268,6 +261,12 @@ func (s *TerminalScreen) Flush() error {
 		}
 	}
 
+	_ = s.rend.Flush()
+}
+
+func (s *TerminalScreen) Flush() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	var buf bytes.Buffer
 	buf.Grow(s.buf.Len())
 
@@ -400,7 +399,8 @@ func (s *TerminalScreen) CursorVisible() bool {
 // SetCursorPosition sets the position of the terminal cursor to the specified
 // coordinates.
 //
-// The changes can be committed to the underlying writer by calling the
+// The new position is applied by the next [TerminalScreen.Render] and
+// written by the following [TerminalScreen.Flush].
 // [TerminalScreen.Flush] method.
 func (s *TerminalScreen) SetCursorPosition(x, y int) {
 	if s.cursor == nil {
@@ -707,9 +707,11 @@ func (s *TerminalScreen) Reset() {
 	// This comes after resetting the screen state to ensure that moving the
 	// cursor is the last thing we do, preventing any unwanted cursor movements
 	// after resetting the screen.
-	//
-	// Note that both [TerminalScreen.rend] writes to [TerminalScreen.buf].
 	s.rend.MoveTo(0, s.win.Height()-1)
+
+	// The renderer buffers its own output; flush it into s.buf so the move
+	// is written by the next [TerminalScreen.Flush].
+	_ = s.rend.Flush()
 }
 
 // Restore restores the terminal screen to its previous state, applying any
@@ -779,9 +781,6 @@ func (s *TerminalScreen) Restore() {
 	// ensures that the screen is properly restored before rendering any
 	// changes.
 	s.Render()
-
-	// Cursor position will be restored by the caller after calling
-	// [TerminalScreen.Flush].
 }
 
 // Write writes data to the underlying buffer queuing it for output.
