@@ -938,6 +938,28 @@ func TestReadLongInput(t *testing.T) {
 	}
 }
 
+func TestBracketedPasteSplitUTF8(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, char := range []string{"é", "至", "🌏"} {
+			for split := 1; split < len(char); split++ {
+				r, w := io.Pipe()
+				go func() {
+					defer w.Close()
+					io.WriteString(w, "\x1b[200~a"+char[:split])
+					time.Sleep(3 * DefaultEscTimeout)
+					io.WriteString(w, char[split:]+"b\x1b[201~")
+				}()
+
+				got := testReadInputs(t, r)
+				want := []Event{PasteStartEvent{}, PasteEvent{"a" + char + "b"}, PasteEndEvent{}}
+				if !reflect.DeepEqual(got, want) {
+					t.Errorf("%q split after byte %d: got %#v, want %#v", char, split, got, want)
+				}
+			}
+		}
+	})
+}
+
 // A reply such as a mode report, or a mouse event, can reach the reader in two
 // pieces with a pause longer than the escape timeout between them. It must come
 // out whole, not as an unknown event followed by the tail as typed keys.
