@@ -831,6 +831,46 @@ func TestParseSequence(t *testing.T) {
 	}
 }
 
+func TestParseKittyModifierRange(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+		want  Event
+	}{
+		{
+			name:  "out of range modifier",
+			input: "\x1b[97;257u",
+			want:  UnknownCsiEvent("\x1b[97;257u"),
+		},
+		{
+			name:  "unknown modifier bit",
+			input: "\x1b[97;258u",
+			want:  UnknownCsiEvent("\x1b[97;258u"),
+		},
+		{
+			name:  "maximum modifier",
+			input: "\x1b[97;256u",
+			want: KeyPressEvent{
+				Code: 'a',
+				Mod:  ModShift | ModAlt | ModCtrl | ModSuper | ModHyper | ModMeta | ModCapsLock | ModNumLock,
+			},
+		},
+	}
+
+	var p EventDecoder
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			n, ev := p.Decode([]byte(tt.input))
+			if n != len(tt.input) {
+				t.Errorf("Decode(%q) consumed %d bytes, want %d", tt.input, n, len(tt.input))
+			}
+			if !reflect.DeepEqual(ev, tt.want) {
+				t.Errorf("Decode(%q) = %#v, want %#v", tt.input, ev, tt.want)
+			}
+		})
+	}
+}
+
 func TestEmptyBufferDecode(t *testing.T) {
 	var p EventDecoder
 	if n, e := p.Decode([]byte{}); n != 0 || e != nil {
