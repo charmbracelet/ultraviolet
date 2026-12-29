@@ -686,6 +686,8 @@ func TestIndependentLine(t *testing.T) {
 		{"\x1b[m\u0301x", false, false},                                // the same, after a sequence
 		{"\t\u0301x", false, false},                                    // the same, after a control
 		{"x\xe4\xb8", false, false},                                    // a cut-off rune
+		{"\u009bx", false, true},                                       // a C1 character, which is dropped
+		{"\u009b\u0301x", false, false},                                // a mark for the line above, after one
 	} {
 		for _, m := range []ansi.Method{ansi.WcWidth, ansi.GraphemeWidth} {
 			if got := IndependentLine(m, c.line, c.last); got != c.want {
@@ -708,12 +710,12 @@ func TestIndependentLineDrawsTheSame(t *testing.T) {
 		"\x1b]8;;https://x.y\x07link\x1b]8;;\x07",
 		"\x1b]8;;https://x.y/Ü\x1b\\link\x1b]8;;\x1b\\", // Ü ends in 0x9c, the 8-bit ST
 		"\x1b[?25h", "\x1b7", "\x1b]0;title\x07", "\x1b]0;title\x1b\\", "\t", "\r",
+		"\u009b", "\u009d", "\u0090", "\u009f",
 	}
 	harmful := []string{
 		"\x1b[7m", "\x1b]8;;https://x.y\x07", "\x1b]8;id=1;\x07",
 		"\x1b_Gx\x1b\\", "\x1bP1$r\x1b\\", "\x1b[1", "\x1b]0;title", "\x1b",
 		"\xe4\xb8", "\x9d", "\u0301", "\u200d", "\ufe0f",
-		"\u009b", "\u009d", "\u0090", "\u009f",
 	}
 
 	for _, m := range []ansi.Method{ansi.WcWidth, ansi.GraphemeWidth} {
