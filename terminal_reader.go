@@ -181,15 +181,10 @@ func (d *TerminalReader) StreamEvents(ctx context.Context, eventc chan<- Event) 
 		case <-timeout.C:
 			d.logf("timeout reached")
 
-			if isPartialPrivateCSI(buf.Bytes()) {
-				// Wait for the rest, the next read sets the timeout again.
-				continue
-			}
-
 			// Timeout reached process the buffer including any incomplete sequences.
 			var n int // n is the number of bytes processed
 			timedout := time.Now().After(ttimeout)
-			if buf.Len() > 0 && timedout {
+			if buf.Len() > 0 && timedout && !d.eventScanner.waitsForReply(buf.Bytes()) {
 				d.logf("timeout expired, processing buffer")
 				n = d.sendEvents(ctx, eventc, buf.Bytes(), true)
 			}
@@ -235,6 +230,19 @@ func (d *TerminalReader) StreamEvents(ctx context.Context, eventc chan<- Event) 
 			}
 		}
 	}
+}
+
+// waitsForReply reports whether buf is a partial reply whose rest can still
+// come, so the escape timeout should not flush it. New input does not extend
+// the wait.
+func (d *eventScanner) waitsForReply(buf []byte) bool {
+	if !isPartialPrivateCSI(buf) {
+		return false
+	}
+	if d.partialSince.IsZero() {
+		d.partialSince = time.Now()
+	}
+	return time.Since(d.partialSince) < partialReplyTimeout
 }
 
 // isPartialPrivateCSI reports whether b is a CSI sequence with a private marker,
@@ -283,7 +291,15 @@ type eventScanner struct {
 	table       map[string]Key
 	lookup      bool
 	logger      Logger
+
+	// partialSince is when the scanner started to wait for the rest of a
+	// partial reply, see [isPartialPrivateCSI].
+	partialSince time.Time
 }
+
+// partialReplyTimeout is how long the scanner waits for the rest of a reply. A
+// reply that never completes would take in what is typed after it.
+const partialReplyTimeout = time.Second
 
 // newEventScanner creates a new event scanner.
 func newEventScanner() *eventScanner {
@@ -303,6 +319,10 @@ func (d *eventScanner) logf(format string, v ...interface{}) {
 func (d *eventScanner) scanEvents(buf []byte, expired bool) (total int, events []Event) {
 	if len(buf) == 0 {
 		return 0, nil
+	}
+
+	if !isPartialPrivateCSI(buf) {
+		d.partialSince = time.Time{}
 	}
 
 	var dn int

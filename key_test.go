@@ -980,6 +980,32 @@ func TestReadInputUnfinishedPrivateCSI(t *testing.T) {
 	})
 }
 
+// A sequence that never completes takes in what is typed after it, so the wait
+// for its rest has to end, even while there is new input.
+func TestReadInputUnfinishedPrivateCSIDoesNotHoldKeys(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, w := io.Pipe()
+		go func() {
+			defer w.Close()
+			_, _ = io.WriteString(w, "\x1b[?20")
+			for range 20 {
+				time.Sleep(200 * time.Millisecond)
+				_, _ = io.WriteString(w, "1")
+			}
+		}()
+
+		keys := 0
+		for _, event := range testReadInputs(t, r) {
+			if _, ok := event.(KeyPressEvent); ok {
+				keys++
+			}
+		}
+		if keys < 14 {
+			t.Errorf("got %d of 20 keys, want all but those of the first second", keys)
+		}
+	})
+}
+
 func TestReadInput(t *testing.T) {
 	type test struct {
 		keyname string
