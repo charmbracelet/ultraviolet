@@ -603,7 +603,7 @@ func TestScreenBuffer(t *testing.T) {
 	})
 }
 
-// TestLineRenderLine tests the renderLine function
+// TestLineRenderLine tests the appendLine function
 func TestLineRenderLine(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -621,7 +621,7 @@ func TestLineRenderLine(t *testing.T) {
 			validate: func(t *testing.T, output string) {
 				// Should contain style sequences
 				if !strings.Contains(output, "H") || !strings.Contains(output, "i") {
-					t.Error("renderLine failed to include content")
+					t.Error("appendLine failed to include content")
 				}
 			},
 		},
@@ -637,7 +637,7 @@ func TestLineRenderLine(t *testing.T) {
 			},
 			validate: func(t *testing.T, output string) {
 				if !strings.Contains(output, "Link") {
-					t.Error("renderLine failed to include link content")
+					t.Error("appendLine failed to include link content")
 				}
 			},
 		},
@@ -646,9 +646,7 @@ func TestLineRenderLine(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			l := tt.setup()
-			var sb strings.Builder
-			renderLine(&sb, l)
-			output := sb.String()
+			output := string(appendLine(nil, l))
 			if tt.validate != nil {
 				tt.validate(t, output)
 			}
@@ -657,7 +655,7 @@ func TestLineRenderLine(t *testing.T) {
 }
 
 func TestRenderLinePreservesTrailingSpaces(t *testing.T) {
-	// renderLine should preserve trailing empty cells as spaces.
+	// appendLine should preserve trailing empty cells as spaces.
 	// A line of width 10 with "Hi" at positions 0-1 and empty cells at 2-9
 	// should render all 10 visible characters: "Hi" followed by 8 spaces.
 	l := NewLine(10)
@@ -677,7 +675,7 @@ func TestRenderLinePreservesTrailingSpaces(t *testing.T) {
 
 func TestRenderLinePreservesStyledTrailingSpaces(t *testing.T) {
 	// When trailing cells have explicit styling (e.g. background color),
-	// renderLine must emit them with their ANSI attributes, not drop them.
+	// appendLine must emit them with their ANSI attributes, not drop them.
 	l := NewLine(5)
 	l[0] = Cell{Content: "A", Width: 1}
 	// Positions 1-4: spaces with a red background.
