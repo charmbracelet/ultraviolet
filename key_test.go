@@ -2922,6 +2922,40 @@ func TestReadInputSplitTerminator(t *testing.T) {
 	}
 }
 
+// A reply comes out whole wherever a read ends in it, if the rest follows at
+// once.
+func TestReadInputSplitReplies(t *testing.T) {
+	for _, seq := range []string{
+		"\x1bP>|XTerm(388)\x1b\\", "\x1bP1+r5463=38\x1b\\", "\x1bP!|00000000\x1b\\", "\x1b[4;1$y", "\x1b[?2026;0$y",
+	} {
+		want := testReadInputs(t, strings.NewReader(seq+"a"))
+		for cut := 1; cut < len(seq); cut++ {
+			in := &chunkedReader{chunks: [][]byte{[]byte(seq[:cut]), []byte(seq[cut:] + "a")}}
+			if got := testReadInputs(t, in); !reflect.DeepEqual(got, want) {
+				t.Errorf("%q split after byte %d:\n got %#v\nwant %#v", seq, cut, got, want)
+			}
+		}
+	}
+}
+
+// A DCS reply is not lost if the last byte of its terminator comes late.
+func TestReadInputLateTerminator(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, w := io.Pipe()
+		go func() {
+			defer w.Close()
+			_, _ = io.WriteString(w, "\x1bP>|kitty\x1b")
+			time.Sleep(3 * DefaultEscTimeout)
+			_, _ = io.WriteString(w, "\\")
+		}()
+
+		got := testReadInputs(t, r)
+		if want := (TerminalVersionEvent{"kitty"}); len(got) == 0 || got[0] != want {
+			t.Errorf("got %#v, want %#v first", got, want)
+		}
+	})
+}
+
 // An alt key that starts a string sequence, and the escape key after it, are
 // two key presses and not a sequence that is cut off.
 func TestReadInputAltKeyThenEscape(t *testing.T) {
@@ -2931,6 +2965,7 @@ func TestReadInputAltKeyThenEscape(t *testing.T) {
 		"\x1b]q\x1b": {KeyPressEvent{Code: ']', Mod: ModAlt}, KeyPressEvent{Code: 'q', Text: "q"}, esc},
 		"\x1b_\x1b":  {KeyPressEvent{Code: '_', Mod: ModAlt}, esc},
 		"\x1b^\x1b":  {KeyPressEvent{Code: '^', Mod: ModAlt}, esc},
+		"\x1bP\x1b":  {KeyPressEvent{Code: 'p', Mod: ModShift | ModAlt}, esc},
 		"\x1bX\x1b":  {KeyPressEvent{Code: 'x', Mod: ModShift | ModAlt}, esc},
 	} {
 		if got := testReadInputs(t, strings.NewReader(in)); !reflect.DeepEqual(got, want) {

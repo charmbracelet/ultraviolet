@@ -346,6 +346,13 @@ func (d *eventScanner) scanEvents(buf []byte, expired bool) (total int, events [
 		esc := buf[0] == ansi.ESC
 		n, event := d.Decode(buf)
 
+		if !expired && n == len(buf) && n > 2 && buf[n-1] == ansi.ESC {
+			if _, ok := event.(KeyPressEvent); !ok {
+				// The input ends between the ESC and the backslash of an ST.
+				return total, events
+			}
+		}
+
 		// Handle bracketed-paste
 		if d.paste != nil { //nolint:nestif
 			if _, ok := event.(PasteEndEvent); !ok {
