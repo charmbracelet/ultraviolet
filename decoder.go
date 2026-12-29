@@ -1045,11 +1045,6 @@ func (p *EventDecoder) parseDcs(b []byte) (int, Event) {
 	end := i // end of the sequence data
 	i++
 
-	if i >= len(b) && b[i-1] == ansi.ESC {
-		// Incomplete, as in parseOsc.
-		return i, incompleteEvent(b[:i])
-	}
-
 	// Check 7-bit ST (string terminator) character
 	if i < len(b) && b[i-1] == ansi.ESC && b[i] == '\\' {
 		i++

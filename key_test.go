@@ -2916,6 +2916,24 @@ func TestReadInputSplitReplies(t *testing.T) {
 	}
 }
 
+// A DCS reply is not lost if the last byte of its terminator comes late.
+func TestReadInputLateTerminator(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, w := io.Pipe()
+		go func() {
+			defer w.Close()
+			_, _ = io.WriteString(w, "\x1bP>|kitty\x1b")
+			time.Sleep(3 * DefaultEscTimeout)
+			_, _ = io.WriteString(w, "\\")
+		}()
+
+		got := testReadInputs(t, r)
+		if want := (TerminalVersionEvent{"kitty"}); len(got) == 0 || got[0] != want {
+			t.Errorf("got %#v, want %#v first", got, want)
+		}
+	})
+}
+
 // An alt key that starts a string sequence, and the escape key after it, are
 // two key presses and not a sequence that is cut off.
 func TestReadInputAltKeyThenEscape(t *testing.T) {
