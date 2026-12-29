@@ -229,6 +229,21 @@ func TestStyledString(t *testing.T) {
 			},
 		},
 		{
+			name:           "double underline with an indexed color",
+			input:          "\x1b[38;5;21ma\x1b[21mb\x1b[24mc",
+			expectedWidth:  3,
+			expectedHeight: 1,
+			expected: &Buffer{
+				Lines: []Line{
+					{
+						newWcCell("a", &Style{Fg: ansi.IndexedColor(21)}, nil),
+						newWcCell("b", &Style{Fg: ansi.IndexedColor(21), Underline: UnderlineStyleDouble}, nil),
+						newWcCell("c", &Style{Fg: ansi.IndexedColor(21)}, nil),
+					},
+				},
+			},
+		},
+		{
 			name:           "different underline styles",
 			input:          "\x1b[4:1mSingle\x1b[0m \x1b[4:2mDouble\x1b[0m \x1b[4:3mCurly\x1b[0m \x1b[4:4mDotted\x1b[0m \x1b[4:5mDashed\x1b[0m",
 			expectedWidth:  33,
