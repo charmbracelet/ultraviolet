@@ -3,6 +3,7 @@ package uv
 import (
 	"bytes"
 	"fmt"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -69,6 +70,48 @@ func TestInputLoopWaitsForTheRestOfAReply(t *testing.T) {
 	con.send("26;1$y")
 	if got := nextReplies(tm, 1); len(got) != 1 || !isModeReport(got[0]) {
 		t.Errorf("reply arrived as %s, want [uv.ModeReportEvent]", typesOf(got))
+	}
+}
+
+// The same goes for a reply of any other kind.
+func TestInputLoopWaitsForTheRestOfAnyReply(t *testing.T) {
+	con := newPipeConsole()
+	tm := NewTerminal(con, nil)
+	if err := tm.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer stopAfterInputEnds(t, tm, con)
+
+	for _, seq := range []string{
+		"\x1b[12;40R", "\x1b]11;rgb:1a1a/1b1b/2c2c\x1b\\", "\x1bP>|XTerm(388)\x1b\\", "\x1b_Gi=31;OK\x1b\\",
+	} {
+		_, want := new(EventDecoder).Decode([]byte(seq))
+		for _, cut := range []int{3, len(seq) - 1} {
+			con.send(seq[:cut])
+			time.Sleep(3 * DefaultEventTimeout)
+			con.send(seq[cut:])
+			if got := nextReplies(tm, 1); !reflect.DeepEqual(got, []Event{want}) {
+				t.Fatalf("%q split after byte %d: got %#v, want %#v", seq, cut, got, want)
+			}
+		}
+	}
+}
+
+// A key that can't be part of a reply is not held back by an unfinished one.
+func TestInputLoopKeyInterruptsUnfinishedReply(t *testing.T) {
+	con := newPipeConsole()
+	tm := NewTerminal(con, nil)
+	if err := tm.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer stopAfterInputEnds(t, tm, con)
+
+	con.send("\x1b]11;rgb:")
+	time.Sleep(3 * DefaultEventTimeout)
+	con.send("\x03")
+	want := []Event{UnknownEvent("\x1b]11;rgb:"), KeyPressEvent{Code: 'c', Mod: ModCtrl}}
+	if got := nextReplies(tm, 2); !reflect.DeepEqual(got, want) {
+		t.Errorf("got %#v, want %#v", got, want)
 	}
 }
 
