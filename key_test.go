@@ -15,6 +15,7 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/ansi/kitty"
@@ -2499,7 +2500,9 @@ func TestSplitSequences(t *testing.T) {
 				KeyPressEvent{Code: 'x', Text: "x"},
 				KeyPressEvent{Code: 'x', Text: "x"},
 			},
-			delay: 60 * time.Millisecond, // Ensure the timeout is triggered.
+			// An unfinished OSC is held for longer than the escape timeout,
+			// so the pause has to outlast that wait too.
+			delay: partialReplyTimeout + 3*DefaultEscTimeout,
 		},
 		{
 			name: "multiple broken down sequences",
@@ -2559,7 +2562,7 @@ func TestSplitSequences(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+		test := func(t *testing.T) {
 			rds := make([]io.Reader, len(tt.chunks))
 			for i, chunk := range tt.chunks {
 				rds[i] = bytes.NewReader(chunk)
@@ -2599,7 +2602,8 @@ func TestSplitSequences(t *testing.T) {
 					t.Errorf("event %d: got %#v, want %#v", i, events[i], want)
 				}
 			}
-		})
+		}
+		t.Run(tt.name, func(t *testing.T) { synctest.Test(t, test) })
 	}
 }
 
@@ -2972,4 +2976,211 @@ func TestReadInputAltKeyThenEscape(t *testing.T) {
 			t.Errorf("%q:\n got %#v\nwant %#v", in, got, want)
 		}
 	}
+}
+
+// splitReplies has one of each kind of sequence that a terminal sends on its
+// own and that can be cut off after it has stopped looking like a key press.
+var splitReplies = []string{
+	"\x1b[?2026;2$y",                         // mode report
+	"\x1b[?62;22c",                           // DA1
+	"\x1b[>41;388;0c",                        // DA2
+	"\x1bP!|00000000\x1b\\",                  // DA3
+	"\x1bP>|XTerm(388)\x1b\\",                // XTVERSION
+	"\x1bP1+r5463=38\x1b\\",                  // XTGETTCAP
+	"\x1b]10;rgb:ffff/ffff/ffff\x07",         // foreground color, BEL
+	"\x1b]10;rgb:ffff/ffff/ffff\x1b\\",       // foreground color, ST
+	"\x1b]11;rgb:1a1a/1b1b/2c2c\x07",         // background color, BEL
+	"\x1b]11;rgb:1a1a/1b1b/2c2c\x1b\\",       // background color, ST
+	"\x1b_Gi=31;OK\x1b\\",                    // kitty graphics
+	"\x1b[<35;20;10M",                        // SGR mouse
+	"\x1b[12;40R",                            // cursor position
+	"\x1b[48;24;80;480;800t",                 // in-band resize
+	"\x1b[65;30;97;1;0;1_",                   // win32 key record
+	"\x1b[0;0;104;1;0;1_\x1b[0;0;105;1;0;1_", // win32 text records
+}
+
+// readPieces reads the pieces with a pause between them.
+func readPieces(t *testing.T, gap time.Duration, pieces ...string) []Event {
+	r, w := io.Pipe()
+	go func() {
+		defer w.Close()
+		for i, piece := range pieces {
+			if i > 0 {
+				time.Sleep(gap)
+			}
+			_, _ = io.WriteString(w, piece)
+		}
+	}()
+	return testReadInputs(t, r)
+}
+
+// A sequence that can't be a key press anymore comes out whole wherever a
+// read ends in it, also when the rest takes longer than the escape timeout.
+func TestReadInputSplitRepliesWithPause(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, seq := range splitReplies {
+			want := testReadInputs(t, strings.NewReader(seq+"a"))
+			for cut := 3; cut < len(seq); cut++ {
+				if tail := seq[strings.LastIndexByte(seq[:cut], ansi.ESC):cut]; len(tail) < 3 && seq[len(seq)-1] == '_' {
+					continue // A second record that can still be a key.
+				}
+				for _, gap := range []time.Duration{DefaultEscTimeout / 2, 3 * DefaultEscTimeout, partialReplyTimeout / 2} {
+					if got := readPieces(t, gap, seq[:cut], seq[cut:]+"a"); !reflect.DeepEqual(got, want) {
+						t.Errorf("%q split after byte %d for %v:\n got %#v\nwant %#v", seq, cut, gap, got, want)
+					}
+				}
+			}
+		}
+	})
+}
+
+// A sequence that never completes takes in what is typed for a second at most
+// after the first timeout, even when the typing then never pauses for as long
+// as the escape timeout, as with a key that repeats.
+func TestReadInputUnfinishedReplyDoesNotHoldKeys(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, partial := range []string{"\x1b[4", "\x1b[?20", "\x1b]11;rgb:", "\x1bP1+r54", "\x1b_Gi=3"} {
+			for _, gap := range []time.Duration{DefaultEscTimeout / 2, 200 * time.Millisecond} {
+				const extra = 20
+				r, w := io.Pipe()
+				go func() {
+					defer w.Close()
+					_, _ = io.WriteString(w, partial)
+					time.Sleep(3 * DefaultEscTimeout)
+					for range int(partialReplyTimeout/gap) + extra {
+						_, _ = io.WriteString(w, "1")
+						time.Sleep(gap)
+					}
+				}()
+
+				keys := 0
+				for _, event := range testReadInputs(t, r) {
+					if _, ok := event.(KeyPressEvent); ok {
+						keys++
+					}
+				}
+				if keys < extra {
+					t.Errorf("%q and a key every %v: got %d keys, want at least %d", partial, gap, keys, extra)
+				}
+			}
+		}
+	})
+}
+
+// Control and arrow keys can't be part of a reply, so they end the wait for the
+// rest of one.
+func TestReadInputKeysInterruptUnfinishedReply(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, partial := range []string{"\x1b[?20", "\x1b]11;rgb:", "\x1bP1+r54", "\x1b_Gi=3"} {
+			for _, key := range []string{"\x03", "\r", "\x7f", "\x1b[A", "\x1bOP", "\x1b[99;5u"} {
+				_, press := new(EventDecoder).Decode([]byte(key))
+				want := []Event{UnknownEvent(partial), press, press}
+				if got := readPieces(t, 200*time.Millisecond, partial, key, key); !reflect.DeepEqual(got, want) {
+					t.Errorf("%q then %q twice:\n got %#v\nwant %#v", partial, key, got, want)
+				}
+			}
+		}
+	})
+}
+
+// A long reply that keeps coming is not cut off after a second.
+func TestReadInputLongReply(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pieces := []string{"\x1b]5522;"}
+		for range 100 {
+			pieces = append(pieces, "QUJD")
+		}
+		pieces = append(pieces, "\x1b\\")
+		want := []Event{UnknownOscEvent(strings.Join(pieces, ""))}
+		if got := readPieces(t, DefaultEscTimeout/2, pieces...); !reflect.DeepEqual(got, want) {
+			t.Errorf("got %#v, want %#v", got, want)
+		}
+	})
+}
+
+// Keys that a sequence can start with are not held back.
+func TestReadInputAltKeyTiming(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, seq := range []string{"\x1b", "\x1b[", "\x1b]", "\x1bP", "\x1bO", "\x1b_"} {
+			r, w := io.Pipe()
+			eventc := make(chan Event, 1)
+			done := make(chan error, 1)
+			go func() { done <- NewTerminalReader(r, "dumb").StreamEvents(t.Context(), eventc) }()
+
+			_, _ = io.WriteString(w, seq)
+			start := time.Now()
+			got := <-eventc
+			// The timer has to pass the timeout, which takes a second round.
+			if took := time.Since(start); took > 2*DefaultEscTimeout {
+				t.Errorf("%q took %v", seq, took)
+			}
+			if _, want := new(EventDecoder).Decode([]byte(seq)); !reflect.DeepEqual(got, want) {
+				t.Errorf("%q: got %#v, want %#v", seq, got, want)
+			}
+			_ = w.Close()
+			<-done
+		}
+	})
+}
+
+// loggerFunc is a [Logger] that is called with the format of each message.
+type loggerFunc func(format string)
+
+func (f loggerFunc) Printf(format string, _ ...any) { f(format) }
+
+// Input that is ready when the escape timer fires is read before anything is
+// flushed.
+func TestReadInputReadyAtTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, w := io.Pipe()
+		drv := NewTerminalReader(r, "dumb")
+		start, sent := time.Now(), false
+		drv.SetLogger(loggerFunc(func(format string) {
+			if format == "timeout reached" && time.Since(start) > DefaultEscTimeout && !sent {
+				sent = true
+				go func() { _, _ = io.WriteString(w, "A") }()
+				synctest.Wait()
+			}
+		}))
+		eventc := make(chan Event, 4)
+		done := make(chan error, 1)
+		go func() { done <- drv.StreamEvents(t.Context(), eventc) }()
+
+		_, _ = io.WriteString(w, "\x1b[")
+		if got, want := <-eventc, (KeyPressEvent{Code: KeyUp}); !reflect.DeepEqual(got, want) {
+			t.Errorf("got %#v, want %#v", got, want)
+		}
+		_ = w.Close()
+		<-done
+	})
+}
+
+// FuzzReadInputSplit checks that random sequences come out the same wherever
+// a read ends in them.
+func FuzzReadInputSplit(f *testing.F) {
+	for i := range splitReplies {
+		f.Add([]byte{byte(i), byte(i + 1), byte(i + 2)})
+	}
+	f.Fuzz(func(t *testing.T, picks []byte) {
+		parts := append([]string{"a", "é", "\x1b[A", "\x1b[1;5C", "\x1b[200~b\x1b[201~"}, splitReplies...)
+		var in string
+		for _, pick := range picks[:min(len(picks), 6)] {
+			in += parts[int(pick)%len(parts)]
+		}
+		synctest.Test(t, func(t *testing.T) {
+			want := testReadInputs(t, strings.NewReader(in))
+			for cut := 1; cut < len(in); cut++ {
+				if !utf8.RuneStart(in[cut]) {
+					continue
+				}
+				gap := 3 * DefaultEscTimeout
+				if esc := strings.LastIndexByte(in[:cut], ansi.ESC); esc >= 0 && cut-esc < 3 {
+					gap = DefaultEscTimeout / 2 // This can still be a key.
+				}
+				if got := readPieces(t, gap, in[:cut], in[cut:]); !reflect.DeepEqual(got, want) {
+					t.Errorf("%q split after byte %d:\n got %#v\nwant %#v", in, cut, got, want)
+				}
+			}
+		})
+	})
 }
