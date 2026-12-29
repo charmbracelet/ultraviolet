@@ -11,6 +11,7 @@ import (
 
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/x/ansi/kitty"
 )
 
 // ErrInvalidDimensions is returned when the dimensions of a window are invalid
@@ -647,6 +648,40 @@ func (s *TerminalRenderer) putCellLR(newbuf *RenderBuffer, cell *Cell) {
 	}
 }
 
+// cellStyle converts styling colors while preserving Kitty placeholder IDs.
+func (s *TerminalRenderer) cellStyle(cell *Cell) Style {
+	style := cell.Style
+	if s.profile != colorprofile.TrueColor && s.profile != colorprofile.NoTTY &&
+		(style.Fg != nil || style.UnderlineColor != nil) && isKittyPlaceholder(cell.Content) {
+		// These colors encode the image and placement IDs, not presentation.
+		// Keep them out of color conversion altogether. Background and text
+		// attributes still honor the requested profile.
+		style.Fg, style.UnderlineColor = nil, nil
+		style = ConvertStyle(style, s.profile)
+		style.Fg, style.UnderlineColor = cell.Style.Fg, cell.Style.UnderlineColor
+		return style
+	}
+	return ConvertStyle(style, s.profile)
+}
+
+func isKittyPlaceholder(content string) bool {
+	// Most cells start with their glyph. Skip only the pass-through sequences
+	// that StyledString can attach before it, without allocating a stripped copy.
+	for !strings.HasPrefix(content, string(kitty.Placeholder)) {
+		if len(content) == 0 || content[0] != ansi.ESC ||
+			(!ansi.HasApcPrefix(content) && !ansi.HasDcsPrefix(content) &&
+				!ansi.HasSosPrefix(content) && !ansi.HasPmPrefix(content)) {
+			return false
+		}
+		seq, _, n, _ := ansi.DecodeSequence(content, 0, nil)
+		if n == 0 || !passThrough(seq) {
+			return false
+		}
+		content = content[n:]
+	}
+	return true
+}
+
 // updatePen updates the cursor pen styles.
 func (s *TerminalRenderer) updatePen(cell *Cell) {
 	if cell == nil {
@@ -655,9 +690,14 @@ func (s *TerminalRenderer) updatePen(cell *Cell) {
 
 	// Downsample pen when we don't have a [colorprofile.TrueColor],
 	// otherwise, use the original style.
-	newStyle := ConvertStyle(cell.Style, s.profile)
+	newStyle := cell.Style
+	if s.profile != colorprofile.TrueColor {
+		newStyle = s.cellStyle(cell)
+	}
 	newLink := ConvertLink(cell.Link, s.profile)
-	oldStyle := ConvertStyle(s.cur.Style, s.profile)
+	// The pen records what was actually emitted. Converting it again would
+	// erase protocol colors before we could reset them for ordinary text.
+	oldStyle := s.cur.Style
 	oldLink := ConvertLink(s.cur.Link, s.profile)
 
 	if !newStyle.Equal(&oldStyle) {
@@ -666,7 +706,7 @@ func (s *TerminalRenderer) updatePen(cell *Cell) {
 			seq = ansi.ResetStyle
 		}
 		_, _ = s.buf.WriteString(seq)
-		s.cur.Style = cell.Style // Copy the original style
+		s.cur.Style = newStyle
 	}
 	if !newLink.Equal(&oldLink) {
 		_, _ = s.buf.WriteString(ansi.SetHyperlink(newLink.URL, newLink.Params))
@@ -1864,7 +1904,11 @@ func relativeCursorMove(s *TerminalRenderer, newbuf *RenderBuffer, fx, fy, tx, t
 					cell := newbuf.CellAt(fx+i, ty)
 					if cell != nil && cell.Width > 0 {
 						i += cell.Width - 1
-						if !cell.Style.Equal(&s.cur.Style) || !cell.Link.Equal(&s.cur.Link) {
+						style := cell.Style
+						if s.profile != colorprofile.TrueColor {
+							style = s.cellStyle(cell)
+						}
+						if !style.Equal(&s.cur.Style) || !cell.Link.Equal(&s.cur.Link) {
 							overwrite = false
 							break
 						}
