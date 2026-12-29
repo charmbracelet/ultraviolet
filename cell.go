@@ -416,12 +416,21 @@ func StyleDiff(from, to *Style) string {
 // colorEqual reports whether a terminal shows c and o as the same color. The
 // terminal draws a palette color from the user's theme, so one equals only the
 // same palette entry, never the RGB value it has by default.
+// Keep the nil checks small enough to inline for unset style colors.
 func colorEqual(c, o color.Color) bool {
-	if c == nil && o == nil {
-		return true
-	}
 	if c == nil || o == nil {
-		return false
+		return c == nil && o == nil
+	}
+	return nonNilColorEqual(c, o)
+}
+
+func nonNilColorEqual(c, o color.Color) bool {
+	// RGBA expands each byte to 16 bits without losing information.
+	// Compare the packed values directly when both colors have that type.
+	if a, ok := c.(color.RGBA); ok {
+		if b, ok := o.(color.RGBA); ok {
+			return a == b
+		}
 	}
 	if ci, oi := paletteIndex(c), paletteIndex(o); ci >= 0 || oi >= 0 {
 		return ci == oi

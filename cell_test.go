@@ -802,3 +802,151 @@ func TestRenderPaletteColorOverSameRGB(t *testing.T) {
 		out.Reset()
 	}
 }
+
+func TestColorEqualRGBA(t *testing.T) {
+	c := color.RGBA{R: 1, G: 2, B: 3, A: 128}
+	for _, tc := range []struct {
+		other color.Color
+		want  bool
+	}{
+		{c, true},
+		{color.RGBA{R: 1, G: 2, B: 3, A: 129}, false},
+		{color.RGBA{R: 1, G: 2, B: 4, A: 128}, false},
+		{color.RGBA64{R: 0x101, G: 0x202, B: 0x303, A: 0x8080}, true},
+		{color.NRGBA{R: 1, G: 2, B: 3, A: 128}, false},
+		{&c, true},
+		{nil, false},
+	} {
+		if colorEqual(c, tc.other) != tc.want || colorEqual(tc.other, c) != tc.want {
+			t.Errorf("comparing %#v and %#v in either order should give %v", c, tc.other, tc.want)
+		}
+	}
+}
+
+func TestColorEqualUnset(t *testing.T) {
+	if !colorEqual(nil, nil) {
+		t.Fatal("two unset colors should compare equal")
+	}
+	if colorEqual(nil, color.RGBA{}) || colorEqual(color.RGBA{}, nil) {
+		t.Fatal("an unset color should differ from transparent black")
+	}
+}
+
+// A slice-backed color catches accidental interface equality on uncomparable values.
+type colorEqualFuzzBytes []byte
+
+func (c colorEqualFuzzBytes) RGBA() (uint32, uint32, uint32, uint32) {
+	return color.RGBA{R: c[0], G: c[1], B: c[2], A: c[3]}.RGBA()
+}
+
+func FuzzColorEqual(f *testing.F) {
+	makeColor := func(kind byte, v uint32) color.Color {
+		c := color.RGBA{R: byte(v >> 24), G: byte(v >> 16), B: byte(v >> 8), A: byte(v)}
+		switch kind % 9 {
+		case 0:
+			return nil
+		case 1:
+			return c
+		case 2:
+			return &c
+		case 3:
+			return color.NRGBA(c)
+		case 4:
+			return color.RGBA64{R: uint16(v >> 16), G: uint16(v), B: uint16(v >> 8), A: 0xffff}
+		case 5:
+			return ansi.IndexedColor(c.R)
+		case 6:
+			return ansi.BasicColor(c.R % 16)
+		case 7:
+			return ansi.RGBColor{R: c.R, G: c.G, B: c.B}
+		default:
+			return colorEqualFuzzBytes{c.R, c.G, c.B, c.A}
+		}
+	}
+	paletteEntry := func(c color.Color) (int, bool) {
+		switch c := c.(type) {
+		case ansi.BasicColor:
+			return int(c), true
+		case ansi.IndexedColor:
+			return int(c), true
+		default:
+			return 0, false
+		}
+	}
+	wantEqual := func(a, b color.Color) bool {
+		if a == nil || b == nil {
+			return a == nil && b == nil
+		}
+		ai, aok := paletteEntry(a)
+		bi, bok := paletteEntry(b)
+		if aok || bok {
+			return aok && bok && ai == bi
+		}
+		ar, ag, ab, aa := a.RGBA()
+		br, bg, bb, ba := b.RGBA()
+		return ar == br && ag == bg && ab == bb && aa == ba
+	}
+
+	for i := byte(0); i < 9; i++ {
+		f.Add(i, byte(1), uint32(0x10203080), uint32(0x10203080))
+	}
+	f.Add(byte(5), byte(1), uint32(0x000000ff), uint32(0x000000ff))
+	f.Add(byte(5), byte(6), uint32(0x0f0000ff), uint32(0x0f0000ff))
+	f.Add(byte(1), byte(1), uint32(0), uint32(1))
+	f.Add(byte(8), byte(8), uint32(0), uint32(0))
+	f.Fuzz(func(t *testing.T, ka, kb byte, va, vb uint32) {
+		a, b := makeColor(ka, va), makeColor(kb, vb)
+		want := wantEqual(a, b)
+		if colorEqual(a, b) != want || colorEqual(b, a) != want || !colorEqual(a, a) {
+			t.Fatalf("unexpected equality for %#v and %#v, want %v", a, b, want)
+		}
+	})
+}
+
+var benchCellEqualSink bool
+
+func BenchmarkCellEqualRow(b *testing.B) {
+	const cols = 80
+	makePair := func(style func(x int) Style) (Line, Line) {
+		a, c := NewLine(cols), NewLine(cols)
+		for x := range cols {
+			cell := Cell{Content: "x", Width: 1, Style: style(x)}
+			a[x], c[x] = cell, cell
+		}
+		return a, c
+	}
+
+	cases := []struct {
+		name  string
+		style func(x int) Style
+	}{
+		{"Unset", func(int) Style { return Style{} }},
+		{"RGBA", func(x int) Style {
+			return Style{
+				Fg: color.RGBA{R: uint8(x * 3), G: 120, B: 200, A: 255},
+				Bg: color.RGBA{R: 20, G: 24, B: 32, A: 255},
+			}
+		}},
+		{"Palette", func(x int) Style {
+			return Style{Fg: ansi.IndexedColor(16 + x%216)}
+		}},
+	}
+
+	for _, tc := range cases {
+		b.Run(tc.name, func(b *testing.B) {
+			rowA, rowB := makePair(tc.style)
+			b.ResetTimer()
+			var eq bool
+			for i := 0; i < b.N; i++ {
+				eq = true
+				for x := range cols {
+					if !rowA[x].Equal(&rowB[x]) {
+						eq = false
+						break
+					}
+				}
+			}
+			benchCellEqualSink = eq
+		})
+	}
+}
