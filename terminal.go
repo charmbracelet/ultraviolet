@@ -269,7 +269,8 @@ func (t *Terminal) Start() error {
 				if n > 0 {
 					buf = buf[min(n, len(buf)):]
 				}
-				if len(buf) > 0 {
+				// Nothing times out in an open paste, it needs more input.
+				if len(buf) > 0 && evs.paste == nil {
 					timer.Reset(t.opts.EventTimeout)
 				}
 			case data := <-bufc:
