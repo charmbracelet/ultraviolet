@@ -321,7 +321,7 @@ func (d *eventScanner) scanEvents(buf []byte, expired bool) (total int, events [
 		return 0, nil
 	}
 
-	if !isPartialPrivateCSI(buf) {
+	if expired || !isPartialPrivateCSI(buf) {
 		d.partialSince = time.Time{}
 	}
 

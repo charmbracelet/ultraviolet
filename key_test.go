@@ -1006,6 +1006,28 @@ func TestReadInputUnfinishedPrivateCSIDoesNotHoldKeys(t *testing.T) {
 	})
 }
 
+// A reply that never completes does not use up the wait of the next one.
+func TestReadInputSplitPrivateCSIAfterUnfinished(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const partial, rest = "\x1b[?20", "26;1$y"
+		r, w := io.Pipe()
+		go func() {
+			defer w.Close()
+			_, _ = io.WriteString(w, partial)
+			time.Sleep(3 * partialReplyTimeout)
+			_, _ = io.WriteString(w, partial)
+			time.Sleep(3 * DefaultEscTimeout)
+			_, _ = io.WriteString(w, rest)
+		}()
+
+		_, reply := new(EventDecoder).Decode([]byte(partial + rest))
+		got := testReadInputs(t, r)
+		if want := []Event{UnknownEvent(partial), reply}; !reflect.DeepEqual(got, want) {
+			t.Errorf("got %#v, want %#v", got, want)
+		}
+	})
+}
+
 func TestReadInput(t *testing.T) {
 	type test struct {
 		keyname string

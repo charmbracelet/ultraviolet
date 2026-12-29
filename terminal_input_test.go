@@ -54,6 +54,24 @@ func TestInputLoopDoesNotReuseTheReadBuffer(t *testing.T) {
 	}
 }
 
+// A reply that arrives in two pieces, with a pause longer than the event
+// timeout between them, comes out of the input loop whole.
+func TestInputLoopWaitsForTheRestOfAReply(t *testing.T) {
+	con := newPipeConsole()
+	tm := NewTerminal(con, nil)
+	if err := tm.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer stopAfterInputEnds(t, tm, con)
+
+	con.send("\x1b[?20")
+	time.Sleep(2 * DefaultEventTimeout)
+	con.send("26;1$y")
+	if got := nextReplies(tm, 1); len(got) != 1 || !isModeReport(got[0]) {
+		t.Errorf("reply arrived as %s, want [uv.ModeReportEvent]", typesOf(got))
+	}
+}
+
 // nextReplies collects up to n events other than the window size Start
 // reports on its own, and returns early with what it has if they stop
 // coming. a reply the corruption swallowed shows up as a short result, not a
