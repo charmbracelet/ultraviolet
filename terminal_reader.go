@@ -184,7 +184,7 @@ func (d *TerminalReader) StreamEvents(ctx context.Context, eventc chan<- Event) 
 			// Timeout reached process the buffer including any incomplete sequences.
 			var n int // n is the number of bytes processed
 			timedout := time.Now().After(ttimeout)
-			if buf.Len() > 0 && timedout {
+			if buf.Len() > 0 && timedout && !d.eventScanner.waitsForReply(buf.Bytes()) {
 				d.logf("timeout expired, processing buffer")
 				n = d.sendEvents(ctx, eventc, buf.Bytes(), true)
 			}
@@ -232,6 +232,36 @@ func (d *TerminalReader) StreamEvents(ctx context.Context, eventc chan<- Event) 
 	}
 }
 
+// waitsForReply reports whether buf is a partial reply whose rest can still
+// come, so the escape timeout should not flush it. New input does not extend
+// the wait.
+func (d *eventScanner) waitsForReply(buf []byte) bool {
+	if !isPartialPrivateCSI(buf) {
+		return false
+	}
+	if d.partialSince.IsZero() {
+		d.partialSince = time.Now()
+	}
+	return time.Since(d.partialSince) < partialReplyTimeout
+}
+
+// isPartialPrivateCSI reports whether b is a CSI sequence with a private marker,
+// such as a mode report or an SGR mouse event, that is missing its final byte.
+// No key press starts like this, so there is no ambiguity for the escape
+// timeout to resolve, and flushing it would turn the rest into typed keys.
+func isPartialPrivateCSI(b []byte) bool {
+	if len(b) < 3 || b[0] != ansi.ESC || b[1] != '[' || b[2] < '<' || b[2] > '?' {
+		return false
+	}
+	for _, c := range b[3:] {
+		// Parameter and intermediate bytes.
+		if c < 0x20 || c > 0x3F {
+			return false
+		}
+	}
+	return true
+}
+
 // SetLogger sets the logger to use for debugging. If nil, no logging will be
 // performed.
 func (d *TerminalReader) SetLogger(logger Logger) {
@@ -261,7 +291,15 @@ type eventScanner struct {
 	table       map[string]Key
 	lookup      bool
 	logger      Logger
+
+	// partialSince is when the scanner started to wait for the rest of a
+	// partial reply, see [isPartialPrivateCSI].
+	partialSince time.Time
 }
+
+// partialReplyTimeout is how long the scanner waits for the rest of a reply. A
+// reply that never completes would take in what is typed after it.
+const partialReplyTimeout = time.Second
 
 // newEventScanner creates a new event scanner.
 func newEventScanner() *eventScanner {
@@ -281,6 +319,10 @@ func (d *eventScanner) logf(format string, v ...interface{}) {
 func (d *eventScanner) scanEvents(buf []byte, expired bool) (total int, events []Event) {
 	if len(buf) == 0 {
 		return 0, nil
+	}
+
+	if expired || !isPartialPrivateCSI(buf) {
+		d.partialSince = time.Time{}
 	}
 
 	var dn int

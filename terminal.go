@@ -238,7 +238,7 @@ func (t *Terminal) Start() error {
 			case <-t.donec:
 				return nil
 			case <-timer.C:
-				expired := len(buf) > 0 && time.Now().After(timeout)
+				expired := len(buf) > 0 && time.Now().After(timeout) && !evs.waitsForReply(buf)
 				n := sendEvents(buf, expired)
 				if n > 0 {
 					buf = buf[min(n, len(buf)):]
