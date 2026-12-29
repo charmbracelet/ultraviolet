@@ -3083,6 +3083,27 @@ func TestReadInputKeysInterruptUnfinishedReply(t *testing.T) {
 	})
 }
 
+// A paste that starts with an 8-bit marker can end with one. The same bytes
+// inside a character do not end it.
+func TestReadInput8BitPaste(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for in, text := range map[string]string{
+			"\x9b200~ab\x9b201~k":       "ab",
+			"\x9b200~ab\x1b[201~k":      "ab",
+			"\x9b200~雛201~\x9b201~k":    "雛201~",
+			"\x1b[200~雛201~b\x1b[201~k": "雛201~b",
+		} {
+			want := []Event{PasteStartEvent{}, PasteEvent{text}, PasteEndEvent{}, KeyPressEvent{Code: 'k', Text: "k"}}
+			start := strings.IndexByte(in, '~') + 1
+			for cut := start; cut < len(in); cut++ {
+				if got := readPieces(t, 3*DefaultEscTimeout, in[:cut], in[cut:]); !reflect.DeepEqual(got, want) {
+					t.Errorf("%q split after byte %d:\n got %#v\nwant %#v", in, cut, got, want)
+				}
+			}
+		}
+	})
+}
+
 // A long reply that keeps coming is not cut off after a second.
 func TestReadInputLongReply(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -3179,6 +3200,137 @@ func FuzzReadInputSplit(f *testing.F) {
 				}
 				if got := readPieces(t, gap, in[:cut], in[cut:]); !reflect.DeepEqual(got, want) {
 					t.Errorf("%q split after byte %d:\n got %#v\nwant %#v", in, cut, got, want)
+				}
+			}
+		})
+	})
+}
+
+// readPaste returns the text of a paste that arrives in pieces, or fails if
+// anything but the paste and an a key comes out.
+func readPaste(t *testing.T, gap time.Duration, pieces ...string) string {
+	t.Helper()
+	got := readPieces(t, gap, pieces...)
+	if len(got) == 4 {
+		paste, ok := got[1].(PasteEvent)
+		want := []Event{PasteStartEvent{}, paste, PasteEndEvent{}, KeyPressEvent{Code: 'a', Text: "a"}}
+		if ok && reflect.DeepEqual(got, want) {
+			return paste.Content
+		}
+	}
+	t.Errorf("%q: got %#v, want a paste and a key", pieces, got)
+	return ""
+}
+
+// A paste ends at its end marker wherever a read ends, and whatever sequence
+// its text leaves open.
+func TestReadInputSplitPaste(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, text := range []string{
+			"b", "é🌏", "b\x1b", "b\x1b[", "b\x1b[20", "b\x1b[?20", "b\x1b]", "b\x1b]0;c", "b\x1b]95;c", "b\x1bP", "b\x1bP1$rc",
+			"b\x1bP>|c", "b\x1b_", "b\x1b_Gc", "b\x1b^c", "b\x1bXc", "b\x1bO", "b\x1b]0;c\x1bd", "b\x1bP1$rc\x1bd", "b\x1b[201",
+		} {
+			in := "\x1b[200~" + text + "\x1b[201~a"
+			for cut := len("\x1b[2"); cut < len(in); cut++ {
+				for _, gap := range []time.Duration{0, 3 * DefaultEscTimeout, 2 * partialReplyTimeout} {
+					if cut < len("\x1b[200~") && gap > partialReplyTimeout {
+						continue // The paste is not open yet.
+					}
+					if got := readPaste(t, gap, in[:cut], in[cut:]); got != text {
+						t.Errorf("%q split after byte %d for %v: got %q, want %q", in, cut, gap, got, text)
+					}
+				}
+			}
+			if got := readPaste(t, 3*DefaultEscTimeout, append([]string{"\x1b[200~"}, strings.Split(in[len("\x1b[200~"):], "")...)...); got != text {
+				t.Errorf("%q byte by byte: got %q, want %q", in, got, text)
+			}
+		}
+	})
+}
+
+// Key records of win32-input-mode in a paste are decoded wherever a read
+// ends, also when they spell the end marker.
+func TestReadInputSplitWin32Paste(t *testing.T) {
+	record := func(s string) (records string) {
+		for _, c := range s {
+			records += fmt.Sprintf("\x1b[0;0;%d;1;0;1_", c)
+		}
+		return records
+	}
+	synctest.Test(t, func(t *testing.T) {
+		for _, in := range []string{
+			"\x1b[200~" + record("bc") + "\x1b[13;28;13;1;0;1_" + "\x1b[201~a",
+			"\x1b[200~bc\x1b[13;28;13;1;0;1_" + record("\x1b[201~") + "a",
+		} {
+			for cut := len("\x1b[2"); cut < len(in); cut++ {
+				if got, want := readPaste(t, 3*DefaultEscTimeout, in[:cut], in[cut:]), "bc\n"; got != want {
+					t.Errorf("%q split after byte %d: got %q, want %q", in, cut, got, want)
+				}
+			}
+		}
+	})
+}
+
+// A paste whose end is lost takes in what follows, up to the end of the next
+// paste. None of it is reported as keys.
+func TestReadInputUnfinishedPaste(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		got := readPaste(t, 2*partialReplyTimeout, "\x1b[200~b\x1b]0;c", "\x1b[A", "d", "\x1b[200~e\x1b[201~a")
+		if want := "b\x1b]0;c\x1b[Ade"; got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	})
+}
+
+// A large paste is scanned once, not again for every read.
+func TestReadInputLargePaste(t *testing.T) {
+	for _, tc := range []struct{ open, fill string }{
+		{"", "0123456789"},
+		{"\x1b]0;", "0123456789"},
+		{"\x1bP1$r", "0123456789"},
+		{"\x1b[", "0123456789"},
+		{"", "\x1b"},
+		{"", "\x1b]0;"},
+	} {
+		open := tc.open + tc.fill
+		text := tc.open + strings.Repeat(tc.fill, 5<<20/len(tc.fill))
+		in := LimitedReader(strings.NewReader("\x1b[200~"+text+"\x1b[201~"), readBufSize)
+		eventc := make(chan Event, 4)
+		start := time.Now()
+		if err := NewTerminalReader(in, "dumb").StreamEvents(t.Context(), eventc); err != nil {
+			t.Fatal(err)
+		}
+		if took := time.Since(start); took > 20*time.Second {
+			t.Errorf("a paste that starts with %q took %v", open, took)
+		}
+		<-eventc
+		if paste, ok := (<-eventc).(PasteEvent); !ok || paste.Content != text {
+			t.Errorf("a paste that starts with %q did not come out whole", open)
+		}
+	}
+}
+
+// FuzzReadInputSplitPaste checks that a random paste comes out the same
+// wherever a read ends in it.
+func FuzzReadInputSplitPaste(f *testing.F) {
+	for i := range 12 {
+		f.Add([]byte{byte(i), byte(i + 5), byte(i + 9)})
+	}
+	f.Fuzz(func(t *testing.T, picks []byte) {
+		parts := append([]string{
+			"b", "é", "🌏", "\n", "\x1b", "\x1b[", "\x1b[20", "\x1b]", "\x1b]0;", "\x1bP", "\x1bP1$r", "\x1b_", "\x1b_G", "\x1bO",
+			"\x9d", "\x07", "\x18", "\x1b\\", "\x1b[200~",
+		}, splitReplies...)
+		text := ""
+		for _, pick := range picks[:min(len(picks), 6)] {
+			text += parts[int(pick)%len(parts)]
+		}
+		in := "\x1b[200~" + text + "\x1b[201~a"
+		synctest.Test(t, func(t *testing.T) {
+			want := readPaste(t, 0, in)
+			for cut := len("\x1b[2"); cut < len(in); cut++ {
+				if got := readPaste(t, 3*DefaultEscTimeout, in[:cut], in[cut:]); got != want {
+					t.Errorf("%q split after byte %d: got %q, want %q", in, cut, got, want)
 				}
 			}
 		})
