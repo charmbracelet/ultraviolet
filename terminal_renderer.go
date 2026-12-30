@@ -1900,10 +1900,17 @@ func relativeCursorMove(s *TerminalRenderer, newbuf *RenderBuffer, fx, fy, tx, t
 			// If we have no attribute and style changes, overwrite is cheaper.
 			var ovw string
 			if overwrite && ty >= 0 {
+				size := 0
 				for i := 0; i < n; i++ {
 					cell := newbuf.CellAt(fx+i, ty)
 					if cell != nil && cell.Width > 0 {
 						i += cell.Width - 1
+						// Overwriting wins only while it is shorter than
+						// the escape sequence, so stop once it cannot be.
+						if size += len(cell.Content); size >= len(xseq) {
+							overwrite = false
+							break
+						}
 						style := cell.Style
 						if s.profile != colorprofile.TrueColor {
 							style = s.cellStyle(cell)
