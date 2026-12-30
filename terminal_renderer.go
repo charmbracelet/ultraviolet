@@ -11,6 +11,7 @@ import (
 
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/x/ansi/kitty"
 )
 
 // ErrInvalidDimensions is returned when the dimensions of a window are invalid
@@ -647,17 +648,40 @@ func (s *TerminalRenderer) putCellLR(newbuf *RenderBuffer, cell *Cell) {
 	}
 }
 
+// penStyle returns the style the terminal will receive for this cell.
+func (s *TerminalRenderer) penStyle(cell *Cell) Style {
+	// Kitty Unicode placeholders encode image and placement IDs in the
+	// foreground and underline colors. Only the background is decorative.
+	if s.profile >= colorprofile.ASCII && s.profile < colorprofile.TrueColor &&
+		strings.HasPrefix(cell.Content, string(kitty.Placeholder)) {
+		style := cell.Style
+		if style.Bg != nil {
+			style.Bg = s.profile.Convert(style.Bg)
+		}
+		return style
+	}
+	return ConvertStyle(cell.Style, s.profile)
+}
+
+// canOverwrite reports whether a cursor move can safely reprint cell using
+// the current pen. A text color can match an image ID before downsampling.
+func (s *TerminalRenderer) canOverwrite(cell *Cell) bool {
+	if !cell.Style.Equal(&s.cur.Style) || !cell.Link.Equal(&s.cur.Link) {
+		return false
+	}
+	style := s.penStyle(cell)
+	return style.Equal(&s.cur.Style)
+}
+
 // updatePen updates the cursor pen styles.
 func (s *TerminalRenderer) updatePen(cell *Cell) {
 	if cell == nil {
 		cell = &EmptyCell
 	}
 
-	// Downsample pen when we don't have a [colorprofile.TrueColor],
-	// otherwise, use the original style.
-	newStyle := ConvertStyle(cell.Style, s.profile)
+	newStyle := s.penStyle(cell)
 	newLink := ConvertLink(cell.Link, s.profile)
-	oldStyle := ConvertStyle(s.cur.Style, s.profile)
+	oldStyle := s.cur.Style
 	oldLink := ConvertLink(s.cur.Link, s.profile)
 
 	if !newStyle.Equal(&oldStyle) {
@@ -666,7 +690,7 @@ func (s *TerminalRenderer) updatePen(cell *Cell) {
 			seq = ansi.ResetStyle
 		}
 		_, _ = s.buf.WriteString(seq)
-		s.cur.Style = cell.Style // Copy the original style
+		s.cur.Style = newStyle
 	}
 	if !newLink.Equal(&oldLink) {
 		_, _ = s.buf.WriteString(ansi.SetHyperlink(newLink.URL, newLink.Params))
@@ -1864,7 +1888,7 @@ func relativeCursorMove(s *TerminalRenderer, newbuf *RenderBuffer, fx, fy, tx, t
 					cell := newbuf.CellAt(fx+i, ty)
 					if cell != nil && cell.Width > 0 {
 						i += cell.Width - 1
-						if !cell.Style.Equal(&s.cur.Style) || !cell.Link.Equal(&s.cur.Link) {
+						if !s.canOverwrite(cell) {
 							overwrite = false
 							break
 						}
