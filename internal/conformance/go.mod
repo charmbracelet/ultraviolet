@@ -6,7 +6,7 @@ replace github.com/charmbracelet/ultraviolet => ../..
 
 require (
 	github.com/charmbracelet/ultraviolet v0.0.0-20260303162955-0b88c25f3fff
-	github.com/charmbracelet/x/ansi v0.12.3
+	github.com/charmbracelet/x/ansi v0.12.5-0.20270101042123-6c8967f890ab
 	github.com/charmbracelet/x/vt v0.0.0-20260901172002-a5dee49b2863
 	go.mitchellh.com/libghostty v0.0.0-20260727203050-ef0f8ce3daa7
 )
