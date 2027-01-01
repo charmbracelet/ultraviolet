@@ -1,7 +1,7 @@
 github.com/charmbracelet/colorprofile v0.4.3 h1:QPa1IWkYI+AOB+fE+mg/5/4HRMZcaXex9t5KX76i20Q=
 github.com/charmbracelet/colorprofile v0.4.3/go.mod h1:/zT4BhpD5aGFpqQQqw7a+VtHCzu+zrQtt1zhMt9mR4Q=
-github.com/charmbracelet/x/ansi v0.12.5-0.20270101042123-6c8967f890ab h1:t1YHt0ntONs4ueEfcx+ddLCwo6plUQRayn1XZR8Runs=
-github.com/charmbracelet/x/ansi v0.12.5-0.20270101042123-6c8967f890ab/go.mod h1:VriA6uP9b0coGYbav+i7CTkODxogU13dbMUUOcG9z4c=
+github.com/charmbracelet/x/ansi v0.12.5-0.20270101045800-46cae71d6a62 h1:PN1L0OaKDYYTDDVo3gSEh6nsoUqk+QOkjdUuULbQBkg=
+github.com/charmbracelet/x/ansi v0.12.5-0.20270101045800-46cae71d6a62/go.mod h1:VriA6uP9b0coGYbav+i7CTkODxogU13dbMUUOcG9z4c=
 github.com/charmbracelet/x/exp/ordered v0.1.0 h1:55/qLwjIh0gL0Vni+QAWk7T/qRVP6sBf+2agPBgnOFE=
 github.com/charmbracelet/x/exp/ordered v0.1.0/go.mod h1:5UHwmG+is5THxMyCJHNPCn2/ecI07aKNrW+LcResjJ8=
 github.com/charmbracelet/x/term v0.2.2 h1:xVRT/S2ZcKdhhOuSP4t5cLi5o+JxklsoEObBSgfgZRk=
