@@ -29,6 +29,7 @@ func TestWidthProbe(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			var p WidthProbe
+			_ = p.Query()
 			var d EventDecoder
 			var others []Event
 			for buf := []byte("a" + tt.reply + "b\x1b[7;7R"); len(buf) > 0; {
@@ -57,5 +58,20 @@ func TestWidthProbeCleansUp(t *testing.T) {
 		if _, after, ok := strings.Cut(q, s); !ok || !strings.HasPrefix(after, "\x1b[6n\x1b8\x1b[K") {
 			t.Errorf("%q is not measured and erased: %q", s, q)
 		}
+	}
+}
+
+// A terminal that never answers must not take F3 away for good.
+func TestWidthProbeGivesF3Back(t *testing.T) {
+	t.Parallel()
+	var p WidthProbe
+	_ = p.Query()
+	f3 := KeyPressEvent{Code: KeyF3}
+	if !p.Handle(f3) {
+		t.Error("F3 got through while the answer can still come")
+	}
+	p.asked = p.asked.Add(-probeTimeout)
+	if p.Handle(f3) {
+		t.Error("F3 is still taken for an answer")
 	}
 }

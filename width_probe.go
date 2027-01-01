@@ -2,6 +2,7 @@ package uv
 
 import (
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
 )
@@ -21,14 +22,18 @@ const probeRoom = "     "
 // starts, and then one for each text it prints.
 const probeReports = 4
 
+// probeTimeout is how long F3 is taken for an answer.
+const probeTimeout = time.Second
+
 // WidthProbe finds out how a terminal measures text, by printing two clusters
 // and asking where the cursor ended up. Write [WidthProbe.Query], and pass the
 // events that follow to [WidthProbe.Handle].
 //
 // The zero value is ready to use, for one query.
 type WidthProbe struct {
-	cols []int
-	done bool
+	asked time.Time
+	cols  []int
+	done  bool
 }
 
 // Query returns the sequence to write. It prints at the cursor, erases that
@@ -36,6 +41,7 @@ type WidthProbe struct {
 // The primary device attributes request at the end is answered even by terminals
 // that don't report the cursor position, so there is always an end to wait for.
 func (p *WidthProbe) Query() string {
+	p.asked = time.Now()
 	var b strings.Builder
 	b.WriteString(ansi.SaveCursor + ansi.ResetModeAutoWrap + ansi.RequestCursorPositionReport)
 	for _, s := range []string{probeRoom, probeKeycap, probeConjunct} {
@@ -58,9 +64,9 @@ func (p *WidthProbe) Handle(ev Event) bool {
 			return true
 		}
 	case KeyPressEvent:
-		// On the first row, the answer looks like F3, and is sent as both. A
-		// real F3 is lost if it's pressed before the terminal answered.
-		return ev.Code == KeyF3 && len(p.cols) < probeReports
+		// On the first row, the answer looks like F3, and is sent as both. Not
+		// every terminal answers, so F3 has to work again after a while.
+		return ev.Code == KeyF3 && len(p.cols) < probeReports && time.Since(p.asked) < probeTimeout
 	case MultiEvent:
 		for _, e := range ev {
 			if pos, ok := e.(CursorPositionEvent); ok && len(p.cols) < probeReports {

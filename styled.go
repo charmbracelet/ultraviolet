@@ -152,12 +152,6 @@ func terminated[T []byte | string](seq T) bool {
 // uses: wcwidth if it's one the ansi package doesn't know about.
 func decoderFor[T []byte | string](m WidthMethod) (func(T, byte, *ansi.Parser) (T, int, int, byte), ansi.Method) {
 	method, _ := m.(ansi.Method)
-	switch method {
-	case ansi.WcWidth:
-		return ansi.DecodeSequenceWc[T], method
-	case ansi.GraphemeWidth:
-		return ansi.DecodeSequence[T], method
-	}
 	return func(b T, state byte, p *ansi.Parser) (T, int, int, byte) {
 		if s, ok := any(b).(string); ok {
 			seq, w, n, next := method.DecodeSequenceInString(s, state, p)
