@@ -22,14 +22,15 @@ const probeRoom = "     "
 // starts, and then one for each text it prints.
 const probeReports = 4
 
-// probeTimeout is how long F3 is taken for an answer.
-const probeTimeout = time.Second
+// probeTimeout is how long to wait for the answers. After that, they are taken
+// for the program's own, and F3 for a key again.
+const probeTimeout = 2 * time.Second
 
 // WidthProbe finds out how a terminal measures text, by printing two clusters
 // and asking where the cursor ended up. Write [WidthProbe.Query], and pass the
 // events that follow to [WidthProbe.Handle].
 //
-// The zero value is ready to use, for one query.
+// The zero value is ready for one query.
 type WidthProbe struct {
 	asked time.Time
 	cols  []int
@@ -54,7 +55,7 @@ func (p *WidthProbe) Query() string {
 // Handle takes in an event. It reports whether the event was an answer to the
 // probe, which the program didn't ask for and shouldn't see.
 func (p *WidthProbe) Handle(ev Event) bool {
-	if p.done {
+	if p.Done() {
 		return false
 	}
 	switch ev := ev.(type) {
@@ -64,9 +65,8 @@ func (p *WidthProbe) Handle(ev Event) bool {
 			return true
 		}
 	case KeyPressEvent:
-		// On the first row, the answer looks like F3, and is sent as both. Not
-		// every terminal answers, so F3 has to work again after a while.
-		return ev.Code == KeyF3 && len(p.cols) < probeReports && time.Since(p.asked) < probeTimeout
+		// On the first row, the answer looks like F3, and is sent as both.
+		return ev.Code == KeyF3 && len(p.cols) < probeReports
 	case MultiEvent:
 		for _, e := range ev {
 			if pos, ok := e.(CursorPositionEvent); ok && len(p.cols) < probeReports {
@@ -81,8 +81,10 @@ func (p *WidthProbe) Handle(ev Event) bool {
 	return false
 }
 
-// Done reports whether the terminal answered.
-func (p *WidthProbe) Done() bool { return p.done }
+// Done reports whether the terminal answered, or had long enough to.
+func (p *WidthProbe) Done() bool {
+	return p.done || time.Since(p.asked) >= probeTimeout
+}
 
 // Widths returns how the terminal measures text. It reports false if the
 // terminal didn't say, or does it in a way we don't know.

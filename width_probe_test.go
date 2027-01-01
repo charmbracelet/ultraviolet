@@ -61,17 +61,26 @@ func TestWidthProbeCleansUp(t *testing.T) {
 	}
 }
 
-// A terminal that never answers must not take F3 away for good.
-func TestWidthProbeGivesF3Back(t *testing.T) {
+// A terminal that never answers must not keep taking the program's events.
+func TestWidthProbeExpires(t *testing.T) {
 	t.Parallel()
+	events := []Event{KeyPressEvent{Code: KeyF3}, CursorPositionEvent{X: 3}, PrimaryDeviceAttributesEvent{1}}
+	for _, ev := range events {
+		var p WidthProbe
+		_ = p.Query()
+		if !p.Handle(ev) {
+			t.Errorf("%T got through while the answer can still come", ev)
+		}
+	}
 	var p WidthProbe
 	_ = p.Query()
-	f3 := KeyPressEvent{Code: KeyF3}
-	if !p.Handle(f3) {
-		t.Error("F3 got through while the answer can still come")
-	}
 	p.asked = p.asked.Add(-probeTimeout)
-	if p.Handle(f3) {
-		t.Error("F3 is still taken for an answer")
+	for _, ev := range events {
+		if p.Handle(ev) {
+			t.Errorf("%T is still taken for an answer", ev)
+		}
+	}
+	if _, known := p.Widths(); !p.Done() || known {
+		t.Error("the probe should be done without an answer")
 	}
 }
