@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -198,16 +199,21 @@ func (d *TerminalReader) serializeWin32InputRecords(records []xwindows.InputReco
 			d.lastMouseBtns = mevent.ButtonState
 
 		case xwindows.WINDOW_BUFFER_SIZE_EVENT:
-			wevent := record.WindowBufferSizeEvent()
-			if wevent.Size.X != d.lastWinsizeX || wevent.Size.Y != d.lastWinsizeY {
-				d.lastWinsizeX, d.lastWinsizeY = wevent.Size.X, wevent.Size.Y
+			// The record has the size of the screen buffer, which includes the
+			// scrollback. Report the size of the window instead.
+			size := record.WindowBufferSizeEvent().Size
+			if width, height, err := consoleWindowSize(); err == nil {
+				size.X, size.Y = int16(width), int16(height) //nolint:gosec
+			}
+			if size.X != d.lastWinsizeX || size.Y != d.lastWinsizeY {
+				d.lastWinsizeX, d.lastWinsizeY = size.X, size.Y
 				// We encode window resize events as CSI 4 ; height ; width t
 				// sequence which the [EventDecoder] understands.
 				buf.WriteString(
 					ansi.WindowOp(
-						8,                  // Terminal window size in cells
-						int(wevent.Size.Y), // height
-						int(wevent.Size.X), // width
+						8,           // Terminal window size in cells
+						int(size.Y), // height
+						int(size.X), // width
 					),
 				)
 			}
@@ -271,6 +277,17 @@ func mouseEventButton(p, s uint32) (MouseButton, bool) {
 
 func highWord(data uint32) uint16 {
 	return uint16((data & 0xFFFF0000) >> 16) //nolint:gosec
+}
+
+// consoleWindowSize returns the size of the console window in cells, without
+// the scrollback.
+func consoleWindowSize() (width, height int, err error) {
+	conout, err := os.OpenFile("CONOUT$", os.O_RDWR, 0o644) //nolint:gosec
+	if err != nil {
+		return 0, 0, err //nolint:wrapcheck
+	}
+	defer conout.Close()
+	return getSize(nil, conout)
 }
 
 func readNConsoleInputs(console windows.Handle, maxEvents uint32) ([]xwindows.InputRecord, error) {
