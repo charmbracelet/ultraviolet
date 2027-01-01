@@ -148,6 +148,26 @@ func terminated[T []byte | string](seq T) bool {
 	return n >= 2 && seq[n-1] == '\\' && seq[n-2] == ansi.ESC
 }
 
+// decoderFor returns the decoder that measures text with m, and the method it
+// uses: wcwidth if it's one the ansi package doesn't know about.
+func decoderFor[T []byte | string](m WidthMethod) (func(T, byte, *ansi.Parser) (T, int, int, byte), ansi.Method) {
+	method, _ := m.(ansi.Method)
+	switch method {
+	case ansi.WcWidth:
+		return ansi.DecodeSequenceWc[T], method
+	case ansi.GraphemeWidth:
+		return ansi.DecodeSequence[T], method
+	}
+	return func(b T, state byte, p *ansi.Parser) (T, int, int, byte) {
+		if s, ok := any(b).(string); ok {
+			seq, w, n, next := method.DecodeSequenceInString(s, state, p)
+			return T(seq), w, n, next
+		}
+		seq, w, n, next := method.DecodeSequence([]byte(b), state, p)
+		return T(seq), w, n, next
+	}, method
+}
+
 func printString[T []byte | string](
 	s Screen,
 	m WidthMethod,
@@ -165,10 +185,7 @@ func printString[T []byte | string](
 
 	// A [WidthMethod] the ansi package doesn't know about falls back to
 	// wcwidth, so the segmenter below always agrees with the decoder.
-	decoder, method := ansi.DecodeSequenceWc[T], ansi.WcWidth
-	if m == ansi.GraphemeWidth {
-		decoder, method = ansi.DecodeSequence[T], ansi.GraphemeWidth
-	}
+	decoder, method := decoderFor[T](m)
 
 	if s == nil {
 		lines = []Line{}
@@ -397,10 +414,7 @@ func IndependentLine(m WidthMethod, line string, last bool) bool {
 		return false
 	}
 
-	decode := ansi.DecodeSequenceWc[string]
-	if m == ansi.GraphemeWidth {
-		decode = ansi.DecodeSequence[string]
-	}
+	decode, _ := decoderFor[string](m)
 	if plainLine(line, decode, last) {
 		return true
 	}
