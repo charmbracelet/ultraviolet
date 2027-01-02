@@ -9,6 +9,8 @@ import (
 
 // SizeNotifier represents a notifier that listens for window size
 // changes using the SIGWINCH signal and notifies the given channel.
+//
+// Plan 9 has no such signal. There, the notifier polls the window size.
 type SizeNotifier struct {
 	// Channel that receives terminal size change notifications.
 	C <-chan os.Signal
@@ -16,6 +18,10 @@ type SizeNotifier struct {
 	f   term.File
 	sig chan os.Signal
 	m   sync.Mutex
+
+	// done stops the goroutine that polls the size on Plan 9.
+	//nolint:unused,nolintlint
+	done chan struct{}
 }
 
 // NewSizeNotifier creates a new [SizeNotifier] that listens for window size

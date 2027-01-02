@@ -1,5 +1,5 @@
-//go:build darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris || zos
-// +build darwin dragonfly freebsd linux netbsd openbsd solaris zos
+//go:build darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris || zos || aix
+// +build darwin dragonfly freebsd linux netbsd openbsd solaris zos aix
 
 package uv
 

@@ -1,5 +1,5 @@
-//go:build !windows
-// +build !windows
+//go:build !windows && !aix && !plan9
+// +build !windows,!aix,!plan9
 
 package uv
 
