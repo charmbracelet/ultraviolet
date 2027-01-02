@@ -7,7 +7,7 @@ replace github.com/charmbracelet/ultraviolet => ../
 require (
 	charm.land/lipgloss/v2 v2.0.6
 	github.com/charmbracelet/ultraviolet v0.0.0-20260906173415-0277a179edd9
-	github.com/charmbracelet/x/ansi v0.12.5-0.20270101173953-a2924911460b
+	github.com/charmbracelet/x/ansi v0.12.5-0.20270102190540-6a6c98638cfe
 	github.com/charmbracelet/x/mosaic v0.0.0-20260906004030-3986e9119cf9
 	github.com/charmbracelet/x/term v0.2.2
 	github.com/lucasb-eyer/go-colorful v1.5.0

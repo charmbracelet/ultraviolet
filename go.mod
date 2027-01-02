@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	github.com/charmbracelet/colorprofile v0.4.3
-	github.com/charmbracelet/x/ansi v0.12.5-0.20270101173953-a2924911460b
+	github.com/charmbracelet/x/ansi v0.12.5-0.20270102190540-6a6c98638cfe
 	github.com/charmbracelet/x/term v0.2.2
 	github.com/charmbracelet/x/termios v0.1.1
 	github.com/charmbracelet/x/windows v0.2.2
