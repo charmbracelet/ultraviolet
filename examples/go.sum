@@ -4,8 +4,8 @@ github.com/bits-and-blooms/bitset v1.30.1 h1:j8e6+BNhuBmK3P8ZCuxfanOP5jq+HDWBsSJ
 github.com/bits-and-blooms/bitset v1.30.1/go.mod h1:7hO7Gc7Pp1vODcmWvKMRA9BNmbv6a/7QIWpPxHddWR8=
 github.com/charmbracelet/colorprofile v0.4.3 h1:QPa1IWkYI+AOB+fE+mg/5/4HRMZcaXex9t5KX76i20Q=
 github.com/charmbracelet/colorprofile v0.4.3/go.mod h1:/zT4BhpD5aGFpqQQqw7a+VtHCzu+zrQtt1zhMt9mR4Q=
-github.com/charmbracelet/x/ansi v0.12.3 h1:03sVvWwQHjdoHQpDc+9TO9Ye+W9/5py7NAGjhQzWYMk=
-github.com/charmbracelet/x/ansi v0.12.3/go.mod h1:VriA6uP9b0coGYbav+i7CTkODxogU13dbMUUOcG9z4c=
+github.com/charmbracelet/x/ansi v0.12.5-0.20270102190540-6a6c98638cfe h1:AiYYUQk1CYpmYIWS0GuGVDLkIH0Udvrp5cdBMSarRyw=
+github.com/charmbracelet/x/ansi v0.12.5-0.20270102190540-6a6c98638cfe/go.mod h1:VriA6uP9b0coGYbav+i7CTkODxogU13dbMUUOcG9z4c=
 github.com/charmbracelet/x/mosaic v0.0.0-20260906004030-3986e9119cf9 h1:Q00HUjtVnAJIrOdDYtL12ZUpawGiWtVB/Ew0ufxIc2c=
 github.com/charmbracelet/x/mosaic v0.0.0-20260906004030-3986e9119cf9/go.mod h1:vlV/MyqoZMen/tW97GwMMOeUPQpW/+AF1CVJuYKZQrw=
 github.com/charmbracelet/x/term v0.2.2 h1:xVRT/S2ZcKdhhOuSP4t5cLi5o+JxklsoEObBSgfgZRk=
